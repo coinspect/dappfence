@@ -14,16 +14,19 @@ function createProcessor({ db = createInMemoryDb() } = {}) {
         settingsStore: createSettingsStore(db),
         verificationResultsStore: createVerificationResultsStore(db),
     };
-    const streamStub = {
-        name: 'events',
-        scheduleSend: () => {},
-        scheduleSyncSend: async () => false,
+    const telemetryExecutor = {
+        scheduleTelemetrySend: () => {},
+        hasPendingTelemetry: async () => false,
     };
     const taskManager = {
         attach: () => {},
         run: async (fn) => fn(),
     };
-    const securityProcessor = createSecurityProcessor({ appStore, taskManager }, [streamStub]);
+    const securityProcessor = createSecurityProcessor({
+        appStore,
+        telemetryExecutor,
+        taskManager,
+    });
     return { appStore, securityProcessor };
 }
 
