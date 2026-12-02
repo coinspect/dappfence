@@ -24,6 +24,7 @@ export function createEventStream({ swContext, appStore, manifestService, taskMa
     const KEEPALIVE_QUOTA_BYTES = 64 * 1024;
     const SENT_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
     const CEILING_MS = 3000;
+    const MAX_APP_VERSION_LENGTH = 128;
     // Wire-visible only — internal verdict fields must not change dedup identity.
     const IDENTITY_FIELDS = [
         'assetType',
@@ -124,6 +125,12 @@ export function createEventStream({ swContext, appStore, manifestService, taskMa
             if (!appVersion) {
                 return;
             }
+            if (appVersion.length > MAX_APP_VERSION_LENGTH) {
+                logger.log(
+                    `[${name}] request-manifest appVersion too long (${appVersion.length} chars); ignoring`
+                );
+                return;
+            }
             const signedEnvelope = await trustedManifestStore.getSignedEnvelope(appVersion);
             if (!signedEnvelope) {
                 logger.log(
@@ -218,7 +225,7 @@ export function createEventStream({ swContext, appStore, manifestService, taskMa
     async function getMaxEventsBytes() {
         const installationTime = await settingsStore.getInstallationTime();
         const envelope = renderEnvelope({
-            appVersion: 'manifest-0123456789abcdef', // exact 25-char format
+            appVersion: `sha256-${'A'.repeat(43)}=`, // exact 51-char format
             installationTime, // real runtime value, stable per install
             origin: swContext.getLocationOrigin(), // real deployment value
             userAgent: swContext.getUserAgent(), // real browser session value
