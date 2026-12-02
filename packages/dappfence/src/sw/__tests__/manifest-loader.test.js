@@ -164,7 +164,7 @@ describe('fetchAndStoreManifest', () => {
             const appStore = makeAppStore();
             const result = await makeLoader({ appStore }).fetchAndStoreManifest();
             expect(result.status).toBe(VERIFICATION_STATUS.MATCH);
-            expect(result.appVersion).toMatch(/^manifest-[A-Za-z0-9+/]{16}$/);
+            expect(result.appVersion).toMatch(/^sha256-[A-Za-z0-9+/]{43}=$/);
             expect(appStore.trustedManifestStore.addLatest).toHaveBeenCalledWith({
                 appVersion: result.appVersion,
                 signedEnvelope: { pay: VALID_PAYLOAD, sig: 'sig' },

@@ -16,18 +16,18 @@ import { validateMessages } from '../../messages/index.js';
 /** @typedef {import('../../core/constants.js').ManifestLoadReason} ManifestLoadReason */
 
 /**
- * Deterministic appVersion from the signed manifest payload. Strips the
- * `sha256-` encoding prefix before truncating, so the 16-char tail is pure
- * entropy (~96 bits of base64). Hashes the raw pay (not the SW-normalized
- * manifest) so a server with the same envelope can derive the same id.
+ * Deterministic appVersion from the signed manifest payload: the SRI-formatted
+ * SHA-256 of `JSON.stringify(pay)`, i.e. `sha256-<base64>`. Hashes the raw pay
+ * (not the SW-normalized manifest) so a server with the same envelope derives
+ * the same id. Same `sha256-...` convention used elsewhere in the codebase
+ * (file hashes, SRI attributes), so appVersion is directly comparable without
+ * any reformatting dance.
  * @param {object} pay - Raw signed payload (signatureResult.payload).
  * @returns {Promise<string>}
  */
 const deriveAppVersion = async (pay) => {
     const payStr = JSON.stringify(pay);
-    const hash = await calculateHash(new TextEncoder().encode(payStr));
-    const rawHash = hash.replace(/^sha256-/, '');
-    return `manifest-${rawHash.substring(0, 16)}`;
+    return calculateHash(new TextEncoder().encode(payStr));
 };
 
 /**
