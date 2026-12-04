@@ -60,6 +60,7 @@ export const CONTENT_ACTION_TYPE = Object.freeze({
     TRANSFORM: 'transform',
     CSP: 'csp',
     ALLOW: 'allow',
+    DENY: 'deny',
 });
 /** @typedef {typeof CONTENT_ACTION_TYPE[keyof typeof CONTENT_ACTION_TYPE]} ContentActionType */
 
@@ -69,6 +70,7 @@ export const CONTENT_ACTION_TYPE = Object.freeze({
  */
 export const SIGNATURE_TYPE = Object.freeze({
     NOBLE_SECP256K1_RECOVERED_ETH: 'noble-secp256k1-recovered-eth',
+    PERSONAL_SIGN_ALT: 'personal-sign-alt',
 });
 /** @typedef {typeof SIGNATURE_TYPE[keyof typeof SIGNATURE_TYPE]} SignatureType */
 

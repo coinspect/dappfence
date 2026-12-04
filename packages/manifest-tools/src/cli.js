@@ -15,6 +15,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { MODE } from '@dappfence/core/constants';
 import { calculateFileHash, verifyManifest, deriveIdentity } from './build.js';
 import { generateManifest, buildScriptAttrs, buildScriptTag } from './manifest.js';
 import { loadMessages } from './messages.js';
@@ -81,7 +82,7 @@ async function cmdSign(dir, args) {
     const manifestPath = args['--out'] || 'integrity-manifest.json';
     const scriptSrc = args['--script-src'] || '/dappfence.js';
     const manifestUrl = args['--manifest-url'] || '/integrity-manifest.json';
-    const mode = args['--mode'] || 'protected';
+    const mode = args['--mode'] || MODE.PROTECTED;
     const noInject = '--no-inject' in args;
     const exclude = args['--exclude'] ? args['--exclude'].split(',') : [];
     const messagesDir = args['--messages'] || null;
