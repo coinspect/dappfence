@@ -5,7 +5,15 @@
  * handoff.
  */
 
-import { ASSET_TYPE, MODE, VERIFICATION_STATUS } from '../../core/constants.js';
+import {
+    ASSET_TYPE,
+    CONTENT_ACTION_TYPE,
+    LOG_LEVEL,
+    MODE,
+    PATH_RULE_TYPE,
+    VERIFICATION_STATUS,
+} from '../../core/constants.js';
+import { calculateHash } from '../../core/crypto.js';
 import { createSingleFlight, hasConfigManifest } from '../../core/utils.js';
 import { toPathname, verifyManifestSignature } from './verification.js';
 import { createLogger } from '../../core/logger.js';
@@ -13,6 +21,22 @@ import { validateMessages } from '../../messages/index.js';
 
 /** @typedef {import('../../core/constants.js').AssetType} AssetType */
 /** @typedef {import('../../core/constants.js').ManifestLoadReason} ManifestLoadReason */
+/** @typedef {import('../../core/constants.js').Mode} Mode */
+
+/**
+ * Deterministic appVersion from the signed manifest payload: the SRI-formatted
+ * SHA-256 of `JSON.stringify(pay)`, i.e. `sha256-<base64>`. Hashes the raw pay
+ * (not the SW-normalized manifest) so a server with the same envelope derives
+ * the same id. Same `sha256-...` convention used elsewhere in the codebase
+ * (file hashes, SRI attributes), so appVersion is directly comparable without
+ * any reformatting dance.
+ * @param {object} pay - Raw signed payload (signatureResult.payload).
+ * @returns {Promise<string>}
+ */
+const deriveAppVersion = async (pay) => {
+    const payStr = JSON.stringify(pay);
+    return calculateHash(new TextEncoder().encode(payStr));
+};
 
 /**
  * Loader output. `.status.isViolation` is the branch check at call sites;
@@ -191,23 +215,98 @@ export const normalizeManifestData = (manifestData) => {
 
     const logsMinLevel =
         typeof manifestData?.logsMinLevel === 'string' &&
-        ['debug', 'log', 'warn', 'error'].includes(manifestData.logsMinLevel)
+        Object.values(LOG_LEVEL).includes(manifestData.logsMinLevel)
             ? manifestData.logsMinLevel
             : null;
 
     return {
         ...(typeof manifestData === 'object' && manifestData !== null ? manifestData : {}),
         files: normalizedFiles,
-        pathRules: Array.isArray(manifestData?.pathRules) ? manifestData.pathRules : [],
-        contentRules: Array.isArray(manifestData?.contentRules) ? manifestData.contentRules : [],
+        pathRules: filterKnownPathRules(manifestData?.pathRules),
+        contentRules: filterKnownContentRules(manifestData?.contentRules),
         redirects: normalizeRedirects(manifestData?.redirects),
-        mode: manifestData?.mode ?? MODE.REPORTING,
+        mode: resolveMode(manifestData?.mode),
         csp,
         messages: normalizeMessages(manifestData?.messages),
         telemetry,
         logsMinLevel,
     };
 };
+
+/**
+ * Permissive mode resolver for the SW. Unknown values fall back to the
+ * safer REPORTING mode (log-only) and emit a warning so operators see the
+ * mismatch without losing their site. Throwing here would brick every
+ * DF-protected page whose manifest contains a typo.
+ * @param {unknown} value
+ * @returns {Mode}
+ */
+function resolveMode(value) {
+    if (value == null) {
+        return MODE.REPORTING;
+    }
+    if (
+        typeof value === 'string' &&
+        /** @type {string[]} */ (Object.values(MODE)).includes(value)
+    ) {
+        return /** @type {Mode} */ (value);
+    }
+    logger.warn(
+        `manifest.mode: unknown value ${JSON.stringify(value)}, falling back to ${MODE.REPORTING}. Expected one of: ${Object.values(MODE).join(', ')}.`
+    );
+    return MODE.REPORTING;
+}
+
+/**
+ * Drop rules with unrecognized `type`, warn on each drop. Known-type rules
+ * pass through untouched — their body-level fields (status, url, etc.) are
+ * validated by the rule handlers in rules.js.
+ * @param {unknown} rules
+ * @returns {Array}
+ */
+function filterKnownPathRules(rules) {
+    if (!Array.isArray(rules)) {
+        return [];
+    }
+    return rules.filter((rule, i) => {
+        if (!rule || typeof rule !== 'object') {
+            logger.warn(`manifest.pathRules[${i}]: not an object, skipping.`);
+            return false;
+        }
+        if (!Object.values(PATH_RULE_TYPE).includes(rule.type)) {
+            logger.warn(
+                `manifest.pathRules[${i}].type: unknown value ${JSON.stringify(rule.type)}, skipping. Expected one of: ${Object.values(PATH_RULE_TYPE).join(', ')}.`
+            );
+            return false;
+        }
+        return true;
+    });
+}
+
+/**
+ * Drop contentRules with unrecognized `action.type` (or missing action);
+ * warn on each drop. Known-action rules pass through untouched.
+ * @param {unknown} rules
+ * @returns {Array}
+ */
+function filterKnownContentRules(rules) {
+    if (!Array.isArray(rules)) {
+        return [];
+    }
+    return rules.filter((rule, i) => {
+        if (!rule || typeof rule !== 'object' || !rule.action || typeof rule.action !== 'object') {
+            logger.warn(`manifest.contentRules[${i}]: missing or malformed action, skipping.`);
+            return false;
+        }
+        if (!Object.values(CONTENT_ACTION_TYPE).includes(rule.action.type)) {
+            logger.warn(
+                `manifest.contentRules[${i}].action.type: unknown value ${JSON.stringify(rule.action.type)}, skipping. Expected one of: ${Object.values(CONTENT_ACTION_TYPE).join(', ')}.`
+            );
+            return false;
+        }
+        return true;
+    });
+}
 
 /**
  * Integrator text overrides. manifest-tools already rejects bad entries at
@@ -302,9 +401,9 @@ export const createManifestLoader = ({ swContext, appStore, config }) => {
             if (signatureResult.status.isViolation) {
                 return manifestResult(signatureResult);
             }
-            const { appVersion, manifest } = await trustedManifestStore.addLatest(
-                normalizeManifestData(signatureResult.payload)
-            );
+            const appVersion = await deriveAppVersion(signatureResult.payload);
+            const manifest = normalizeManifestData(signatureResult.payload);
+            await trustedManifestStore.addLatest({ appVersion, signedEnvelope: json, manifest });
             logger.setMinLevel(manifest.logsMinLevel ?? config.logsMinLevel ?? 'log');
             logger.log(
                 `Loaded manifest, app version: ${appVersion.substring(0, 12)}... (${Object.keys(manifest.files).length} files)`
@@ -357,7 +456,7 @@ export const createManifestLoader = ({ swContext, appStore, config }) => {
     const resolveLatest = async () => {
         const cached = await trustedManifestStore.getLatest();
         if (cached) {
-            logger.debug(
+            logger.local.log(
                 `Resolved manifest from cache ${cached.appVersion} ${cached.manifest.mode}`
             );
             return cached;

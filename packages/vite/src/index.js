@@ -217,6 +217,7 @@ export default function dappfence(options = {}) {
                 manifestPath: opts.manifestPath,
                 exclude: [...opts.exclude, scriptSrcWebKey],
                 secretKey,
+                signatureType: opts.manifestSignatureType,
                 mode: opts.mode,
                 pathRules: opts.pathRules,
                 contentRules: opts.contentRules,

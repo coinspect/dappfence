@@ -361,24 +361,31 @@ test.describe('telemetry pipeline', () => {
         const envelopes = await listCapturesAt(swHelper, '/capture/logs');
         const wireBodies = envelopes
             .flatMap((e) => e.logs)
-            .filter(({ args }) => typeof args[0] === 'string' && args[0].length > 0)
-            .flatMap(({ level, args, count = 1 }) =>
-                Array(count).fill({
+            .filter(({ message }) => typeof message === 'string' && message.length > 0)
+            .flatMap(({ level, message, occurrenceCount = 1 }) =>
+                Array(occurrenceCount).fill({
                     type: level === 'warn' ? 'warning' : level,
-                    body: args[0].replace(/^%c/, ''),
+                    body: message.replace(/^%c/, ''),
                 })
             );
 
         // With withDebugLog plugging the log-stream's own feedback loop, a quiet
         // SW produces no new entries after the final flush — so console and
-        // wire must be a 1:1 match (modulo the format transformation: wire body
-        // is args[0] alone, console body is the full space-joined args list).
+        // wire must be a 1:1 match. Both sinks receive the same args, but
+        // serialize non-primitive args differently: wire JSON.stringify's
+        // (`{"a":1}`) while Chromium's console inspector uses JS-literal format
+        // (`{a: 1}`). The two diverge at the first `{` / `[`, so compare only
+        // the leading primitive prefix — enough to confirm every console line
+        // maps to a wire entry at the right position with the right level.
         expect(consoleBodies).toHaveLength(wireBodies.length);
-        const consoleAlignedToWire = consoleBodies.map((m, i) => ({
-            type: m.type,
-            body: m.body.slice(0, wireBodies[i].body.length),
-        }));
-        expect(consoleAlignedToWire).toEqual(wireBodies);
+        const labelPrefix = (s: string) => {
+            const idx = s.search(/[{[]/);
+            return idx === -1 ? s : s.slice(0, idx);
+        };
+        for (let i = 0; i < consoleBodies.length; i++) {
+            expect(consoleBodies[i].type).toBe(wireBodies[i].type);
+            expect(labelPrefix(consoleBodies[i].body)).toBe(labelPrefix(wireBodies[i].body));
+        }
         expect(envelopes.length).toBeGreaterThan(0);
         envelopes.forEach(expectValidShape);
         expect(wireBodies.length).toBeGreaterThan(0);

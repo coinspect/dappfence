@@ -14,8 +14,14 @@ import {
 import { createLogger } from '../../core/logger.js';
 import { isRequestAllowed } from './rules.js';
 
+/** @typedef {import('../../core/constants.js').Mode} Mode */
+
 const logger = createLogger();
 
+/**
+ * @param {object} [manifest]
+ * @returns {Mode}
+ */
 const getEffectiveMode = (manifest) =>
     manifest?.mode ||
     (isFeatureEnabled('default_to_protected_mode') ? MODE.PROTECTED : MODE.REPORTING);

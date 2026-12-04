@@ -299,8 +299,14 @@ describe('conflicting secretKey sources', () => {
 describe('manifestSignatureType validation', () => {
     it('rejects a manifestSignatureType the build-time signer cannot produce', () => {
         expect(() =>
+            dappfence({ secretKey: SECRET_KEY, manifestSignatureType: 'unknown-scheme' })
+        ).toThrow(/manifestSignatureType "unknown-scheme" is not supported/);
+    });
+
+    it('accepts personal-sign-alt now that signManifest produces it', () => {
+        expect(() =>
             dappfence({ secretKey: SECRET_KEY, manifestSignatureType: 'personal-sign-alt' })
-        ).toThrow(/manifestSignatureType "personal-sign-alt" is not supported/);
+        ).not.toThrow();
     });
 });
 
