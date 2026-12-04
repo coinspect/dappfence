@@ -119,16 +119,14 @@ export function createSecurityStore(db) {
                 const blocks = (await activeBlocks.get(BLOCKS_KEY)) || {};
                 const activeIds = (await activeBlocks.get(ACTIVE_BLOCK_IDS_KEY)) || [];
                 const now = new Date().toISOString();
-                const existing = blocks[blockId];
-                let mustBlock = false;
-
-                if (existing) {
+                const existingBlock = blocks[blockId];
+                if (existingBlock) {
                     blocks[blockId] = {
-                        ...existing,
+                        ...existingBlock,
                         ...blockData,
                         id: blockId,
                         lastSeen: now,
-                        occurrenceCount: (existing.occurrenceCount || 0) + 1,
+                        occurrenceCount: (existingBlock.occurrenceCount || 0) + 1,
                     };
                 } else {
                     blocks[blockId] = {
@@ -139,10 +137,10 @@ export function createSecurityStore(db) {
                         occurrenceCount: 1,
                     };
                     activeIds.push(blockId);
-                    mustBlock = true;
                 }
 
                 await activeBlocks.put(blocks, BLOCKS_KEY);
+                const mustBlock = activeIds.includes(blockId);
                 if (mustBlock) {
                     await activeBlocks.put(activeIds, ACTIVE_BLOCK_IDS_KEY);
                 }
