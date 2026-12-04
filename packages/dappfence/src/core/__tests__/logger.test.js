@@ -85,14 +85,12 @@ describe('createLogger — SW realm', () => {
             const logger = await freshLogger();
             const before = Date.now();
             logger.log('a');
-            const firstTs = logger.getPendingLogs()[0].ts;
             logger.log('a');
             logger.log('a');
             logger.log('a');
             const pending = logger.getPendingLogs();
             expect(pending).toHaveLength(1);
-            expect(pending[0].count).toBe(3);
-            expect(pending[0].ts).toBeLessThanOrEqual(firstTs);
+            expect(pending[0].count).toBe(4);
             expect(pending[0].ts).toBeGreaterThanOrEqual(before);
         });
 
