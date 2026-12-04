@@ -399,13 +399,8 @@ export async function generateManifest({
 
     let manifest;
     if (secretKey) {
-        try {
-            manifest = signManifest(payload, { secretKey, signatureType });
-            logger.info('DappFence: manifest signed');
-        } catch (err) {
-            logger.error(`DappFence: signing failed — ${err.message}`);
-            manifest = { pay: payload };
-        }
+        manifest = signManifest(payload, { secretKey, signatureType });
+        logger.info('DappFence: manifest signed');
     } else {
         manifest = { pay: payload };
         logger.warn('DappFence: no signing keys provided, manifest is unsigned');
