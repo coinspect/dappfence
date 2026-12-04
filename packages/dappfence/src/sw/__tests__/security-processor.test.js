@@ -7,21 +7,23 @@ import { createVerificationResultsStore } from '../storage/verification-results-
 import { VERIFICATION_STATUS } from '../../core/constants.js';
 import { createInMemoryDb } from './helpers/in-memory-db.js';
 
-function createSwContext({ userAgent = 'test-ua', origin = 'https://example.com' } = {}) {
-    return {
-        getUserAgent: () => userAgent,
-        getLocationOrigin: () => origin,
-    };
-}
-
-function createProcessor({ db = createInMemoryDb(), swContext = createSwContext() } = {}) {
+function createProcessor({ db = createInMemoryDb() } = {}) {
     const appStore = {
         trustedManifestStore: createManifestStore(db),
         securityStore: createSecurityStore(db),
         settingsStore: createSettingsStore(db),
         verificationResultsStore: createVerificationResultsStore(db),
     };
-    const securityProcessor = createSecurityProcessor({ swContext, appStore });
+    const streamStub = {
+        name: 'events',
+        scheduleSend: () => {},
+        scheduleSyncSend: async () => false,
+    };
+    const taskManager = {
+        attach: () => {},
+        run: async (fn) => fn(),
+    };
+    const securityProcessor = createSecurityProcessor({ appStore, taskManager }, [streamStub]);
     return { appStore, securityProcessor };
 }
 
@@ -98,9 +100,17 @@ describe('processSecurityEvent', () => {
         expect(mustBlock).toBe(true);
     });
 
-    it('returns mustBlock=false for a recurrence of a known block', async () => {
+    it('returns mustBlock=true for a recurrence while block is still active', async () => {
         const { securityProcessor } = createProcessor();
         await securityProcessor.processSecurityEvent(mismatchDetails);
+        const mustBlock = await securityProcessor.processSecurityEvent(mismatchDetails);
+        expect(mustBlock).toBe(true);
+    });
+
+    it('returns mustBlock=false for a recurrence after the block was dismissed', async () => {
+        const { securityProcessor, appStore } = createProcessor();
+        await securityProcessor.processSecurityEvent(mismatchDetails);
+        await appStore.securityStore.clearBlockCondition();
         const mustBlock = await securityProcessor.processSecurityEvent(mismatchDetails);
         expect(mustBlock).toBe(false);
     });
@@ -212,8 +222,11 @@ describe('processSecurityEvent', () => {
             const { securityProcessor, appStore } = createProcessor();
             const first = await securityProcessor.processSecurityEvent(multiHash);
             const second = await securityProcessor.processSecurityEvent(multiHash);
+            // Both return mustBlock=true while the block stays active — the
+            // "dedup" here is that activeBlocks stays length 1, not that the
+            // second call silently returns false.
             expect(first).toBe(true);
-            expect(second).toBe(false);
+            expect(second).toBe(true);
             const blocks = await appStore.securityStore.getActiveBlocks();
             expect(blocks).toHaveLength(1);
         });

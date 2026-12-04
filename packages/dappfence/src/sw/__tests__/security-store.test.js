@@ -34,8 +34,15 @@ describe('createSecurityStore', () => {
             expect(mustBlock).toBe(true);
         });
 
-        it('returns mustBlock=false on duplicate (already-recorded block)', async () => {
+        it('returns mustBlock=true on recurrence while block is still active', async () => {
             await store.recordSecurityViolation(DETAILS);
+            const mustBlock = await store.recordSecurityViolation(DETAILS);
+            expect(mustBlock).toBe(true);
+        });
+
+        it('returns mustBlock=false on recurrence after block is dismissed', async () => {
+            await store.recordSecurityViolation(DETAILS);
+            await store.clearBlockCondition();
             const mustBlock = await store.recordSecurityViolation(DETAILS);
             expect(mustBlock).toBe(false);
         });
@@ -331,7 +338,10 @@ describe('createSecurityStore', () => {
                 });
             const s = createSecurityStore({ read: runScoped, write: runScoped });
             const mustBlock = await s.recordSecurityViolation(details);
-            expect(mustBlock).toBe(false);
+            // Pre-seeded activeIds includes blockId → mustBlock stays true even
+            // though the block has been seen before (the recurrence-while-active
+            // semantic).
+            expect(mustBlock).toBe(true);
             const blocks = await s.getActiveBlocks();
             expect(blocks[0].occurrenceCount).toBe(1);
         });
