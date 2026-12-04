@@ -4,6 +4,7 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { SIGNATURE_TYPE } from '@dappfence/core/constants';
 import {
     sign,
     ethereumAddress,
@@ -12,6 +13,7 @@ import {
     keccak256,
     recoverSigner,
 } from './crypto.js';
+import { assertValidManifestPayload } from './validate.js';
 
 /**
  * Signature types `signManifest` can actually produce. The SW's runtime
@@ -25,7 +27,7 @@ import {
  * while the script tag declares a different type, and the SW rejects the
  * mismatch as an unsupported/invalid signature.
  */
-export const SUPPORTED_SIGNATURE_TYPES = ['noble-secp256k1-recovered-eth'];
+export const SUPPORTED_SIGNATURE_TYPES = Object.values(SIGNATURE_TYPE);
 
 /**
  * Calculate SHA-256 hash of a file buffer or path.
@@ -50,12 +52,25 @@ export function calculateStringHash(content) {
 
 /**
  * Sign a manifest payload and return the signed JSON string.
+ *
+ * Validates the payload shape against the DF enum set (MODE, PATH_RULE_TYPE,
+ * CONTENT_ACTION_TYPE, TRANSFORM, SIGNATURE_TYPE, LOG_LEVEL) and throws loud
+ * on any unknown value — a typo like `mode: 'PROTECTED'` fails the build
+ * instead of silently shipping a manifest the SW ignores.
+ *
+ * Unit tests that need to sign a partial/mocked payload may pass
+ * `{ skipValidation: true }` to bypass the check.
+ *
  * @param {object} manifestData - The manifest payload (e.g. { files: { ... }, metadata: { ... } })
  * @param {object} keys
  * @param {string|Uint8Array} keys.secretKey - Hex string (with or without 0x) or raw bytes
+ * @param {boolean} [keys.skipValidation=false] - Opt out of schema validation (tests only)
  * @returns {{ pay: object, sig: string, identity: string, signatureType: string }}
  */
-export function signManifest(manifestData, { secretKey }) {
+export function signManifest(manifestData, { secretKey, skipValidation = false }) {
+    if (!skipValidation) {
+        assertValidManifestPayload(manifestData);
+    }
     const skBytes =
         typeof secretKey === 'string' ? hexToBytes(secretKey.replace(/^0x/, '')) : secretKey;
     const pkBytes = getPublicKey(skBytes);
@@ -67,7 +82,7 @@ export function signManifest(manifestData, { secretKey }) {
         pay: manifestData,
         sig,
         identity,
-        signatureType: 'noble-secp256k1-recovered-eth',
+        signatureType: SIGNATURE_TYPE.NOBLE_SECP256K1_RECOVERED_ETH,
     };
 }
 

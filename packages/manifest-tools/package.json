@@ -13,7 +13,8 @@
         "./crypto": "./src/crypto.js",
         "./manifest": "./src/manifest.js",
         "./inline-scripts": "./src/inline-scripts.js",
-        "./messages": "./src/messages.js"
+        "./messages": "./src/messages.js",
+        "./validate": "./src/validate.js"
     },
     "bin": {
         "dappfence-manifest": "./src/cli.js"
