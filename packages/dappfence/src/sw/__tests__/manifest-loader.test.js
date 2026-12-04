@@ -262,7 +262,32 @@ describe('normalizeManifestData', () => {
     it('preserves pathRules', () => {
         const rules = [{ type: 'directory-index' }];
         const result = normalizeManifestData({ files: {}, pathRules: rules });
-        expect(result.pathRules).toBe(rules);
+        expect(result.pathRules).toEqual(rules);
+    });
+
+    it('drops pathRules with unknown type', () => {
+        const rules = [{ type: 'directory-index' }, { type: 'bogus-type' }];
+        const result = normalizeManifestData({ files: {}, pathRules: rules });
+        expect(result.pathRules).toEqual([{ type: 'directory-index' }]);
+    });
+
+    it('drops contentRules with unknown action.type', () => {
+        const rules = [
+            { condition: {}, action: { type: 'verify' } },
+            { condition: {}, action: { type: 'bogus-action' } },
+        ];
+        const result = normalizeManifestData({ files: {}, contentRules: rules });
+        expect(result.contentRules).toEqual([{ condition: {}, action: { type: 'verify' } }]);
+    });
+
+    it('falls back to REPORTING on unknown mode (permissive)', () => {
+        const result = normalizeManifestData({ files: {}, mode: 'PROTECTED' });
+        expect(result.mode).toBe('reporting');
+    });
+
+    it('falls back to REPORTING when mode is missing', () => {
+        const result = normalizeManifestData({ files: {} });
+        expect(result.mode).toBe('reporting');
     });
 
     it('returns a safe empty shape for non-objects', () => {
