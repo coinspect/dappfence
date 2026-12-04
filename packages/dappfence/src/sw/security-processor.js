@@ -169,7 +169,7 @@ export function createSecurityProcessor(deps, streams) {
     async function reportAfterFetch(/** @type {FetchEvent} */ event) {
         const clientId =
             event.request.mode === 'navigate' ? event.resultingClientId : event.clientId;
-        logger.log(`reportAfterFetch clientId=${clientId}`);
+        logger.local.log(`reportAfterFetch clientId=${clientId}`);
         await handleReport(event);
     }
 
@@ -180,12 +180,12 @@ export function createSecurityProcessor(deps, streams) {
     }
 
     async function reportOnClientRequest(/** @type {ExtendableMessageEvent} */ event) {
-        logger.debug(`reportOnClientRequest clientId=${event?.source?.id}`);
+        logger.local.log(`reportOnClientRequest clientId=${event?.source?.id}`);
         await handleReport(event);
     }
 
     async function reportOnPageLoad(/** @type {ExtendableMessageEvent} */ event) {
-        logger.debug(
+        logger.local.log(
             `reportOnPageLoad clientId=${event?.source?.id} pageUrl=${event?.data?.pageUrl}`
         );
         await handleReport(event);
@@ -194,7 +194,7 @@ export function createSecurityProcessor(deps, streams) {
     // Sync is the only report* that lets errors propagate — a thrown
     // waitUntil tells Chromium to schedule backoff + eventually lastChance.
     async function reportOnSync(/** @type {SyncEvent} */ event) {
-        logger.debug(`reportOnSync lastChance=${event?.lastChance}`);
+        logger.local.log(`reportOnSync lastChance=${event?.lastChance}`);
         await safely(flushPending, (e) => logger.error('flushPending failed:', e));
         taskManager.attach(event, true);
         const results = await Promise.all(

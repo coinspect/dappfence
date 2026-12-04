@@ -37,20 +37,28 @@ function formatArgs(...args) {
 
 /**
  * Resolve the effective level, gate on `currentMinLevel`, emit to console, and
- * (SW realm only) admit to the buffer with dedup + cap. Dedup collapses
- * consecutive identical entries via `count`; `ts` is the first-occurrence
- * timestamp.
+ * (SW realm only, when `skipBuffer` is false) admit to the buffer with dedup +
+ * cap. Dedup collapses consecutive identical entries via `count`; `ts` is the
+ * first-occurrence timestamp.
+ *
+ * `skipBuffer: true` is the mechanism behind `logger.local.*` — the line still
+ * reaches the console (visible in devtools / wrangler log) but never enters
+ * the telemetry drain. Used for SW-plumbing traces and, critically, for the
+ * telemetry POST pipeline's own failure logs to prevent an amplification loop
+ * where a POST failure produces a log line that joins the next POST attempt.
+ *
  * @param {'debug'|'log'|'warn'|'error'} level
  * @param {unknown[]} args
+ * @param {{ skipBuffer?: boolean }} [opts]
  */
-function emit(level, args) {
+function emit(level, args, { skipBuffer = false } = {}) {
     const effective = level === 'log' && bufferSkipDepth > 0 ? 'debug' : level;
     if (LEVEL_ORDER[effective] < LEVEL_ORDER[currentMinLevel]) {
         return;
     }
 
     console[effective](...formatArgs(...args));
-    if (isClient) {
+    if (isClient || skipBuffer) {
         return;
     }
 
@@ -94,6 +102,27 @@ function setMinLevel(level) {
     }
 }
 
+/**
+ * Local-only sibling: same four levels, same console output, but never
+ * admitted to the telemetry buffer regardless of level or minLevel. Use for:
+ *   - SW-plumbing per-request traces (`Security SW fetch`, `Request: ...`)
+ *     that are noise on the wire but useful locally
+ *   - Any log emitted from within the telemetry POST pipeline itself (POST
+ *     threw, batch failed, backoff schedule) — shipping those would create a
+ *     feedback loop as the pipeline's own error logs re-enter the same
+ *     buffer it's trying to drain
+ */
+const local = {
+    /** @param {...unknown} args */
+    debug: (...args) => emit('debug', args, { skipBuffer: true }),
+    /** @param {...unknown} args */
+    log: (...args) => emit('log', args, { skipBuffer: true }),
+    /** @param {...unknown} args */
+    warn: (...args) => emit('warn', args, { skipBuffer: true }),
+    /** @param {...unknown} args */
+    error: (...args) => emit('error', args, { skipBuffer: true }),
+};
+
 export function createLogger() {
     if (!logger) {
         logger = {
@@ -105,6 +134,7 @@ export function createLogger() {
             warn: (...args) => emit('warn', args),
             /** @param {...unknown} args */
             error: (...args) => emit('error', args),
+            local,
             withDebugLog,
             setMinLevel,
             formatArgs,
@@ -123,3 +153,5 @@ export function createLogger() {
     }
     return logger;
 }
+
+export { local };

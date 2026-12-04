@@ -29,7 +29,7 @@ export function initializeServiceWorker() {
         if (event.request.destination === 'report') {
             return;
         }
-        logger.log('Security SW fetch');
+        logger.local.log('Security SW fetch');
         const fetchPromise = fetchHandler(event, callChildHandlers);
         event.respondWith(fetchPromise);
         event.waitUntil(fetchPromise.finally(() => securityProcessor.reportAfterFetch(event)));

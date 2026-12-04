@@ -283,3 +283,82 @@ describe('createLogger — client realm', () => {
         expect(createLogger()).toBe(createLogger());
     });
 });
+
+describe('logger.local (console-only sibling)', () => {
+    let debugSpy, logSpy, warnSpy, errorSpy;
+
+    beforeEach(() => {
+        vi.resetModules();
+        debugSpy = vi.spyOn(console, 'debug').mockImplementation(() => {});
+        logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+        warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.stubGlobal('window', undefined);
+    });
+
+    afterEach(() => {
+        vi.restoreAllMocks();
+        vi.unstubAllGlobals();
+    });
+
+    const freshLogger = async () => {
+        const { createLogger } = await import('../logger.js');
+        return createLogger();
+    };
+
+    it('.local.log emits to console but NOT to the telemetry buffer', async () => {
+        const logger = await freshLogger();
+        logger.local.log('mechanical trace');
+        expect(logSpy).toHaveBeenCalled();
+        expect(logger.getPendingLogs()).toEqual([]);
+    });
+
+    it('.local.warn emits to console but NOT to the telemetry buffer', async () => {
+        const logger = await freshLogger();
+        logger.local.warn('POST failed');
+        expect(warnSpy).toHaveBeenCalled();
+        expect(logger.getPendingLogs()).toEqual([]);
+    });
+
+    it('.local.error emits to console but NOT to the telemetry buffer', async () => {
+        const logger = await freshLogger();
+        logger.local.error(new Error('failed'));
+        expect(errorSpy).toHaveBeenCalled();
+        expect(logger.getPendingLogs()).toEqual([]);
+    });
+
+    it('.local.debug still gates on minLevel (hidden by default)', async () => {
+        const logger = await freshLogger();
+        logger.local.debug('verbose');
+        expect(debugSpy).not.toHaveBeenCalled();
+        expect(logger.getPendingLogs()).toEqual([]);
+    });
+
+    it('mixing .log (buffered) and .local.log (not) only buffers the former', async () => {
+        const logger = await freshLogger();
+        logger.log('ship me');
+        logger.local.log('do not ship');
+        logger.log('also ship me');
+        const pending = logger.getPendingLogs();
+        expect(pending).toHaveLength(2);
+        expect(pending.map((e) => e.args[0])).toEqual(['ship me', 'also ship me']);
+    });
+
+    it('invariant: telemetry pipeline failure path does not amplify into the buffer', async () => {
+        // Simulated telemetry POST failure: the pipeline's own log call must
+        // NOT join the next batch, otherwise a failing endpoint produces a
+        // runaway feedback loop.
+        const logger = await freshLogger();
+        const err = new Error('network unreachable');
+        logger.local.warn('telemetry POST threw:', err);
+        logger.local.warn('[event-stream] send tick threw:', err);
+        expect(logger.getPendingLogs()).toEqual([]);
+    });
+
+    it('top-level `local` export has the same identity as logger.local', async () => {
+        vi.resetModules();
+        const mod = await import('../logger.js');
+        const logger = mod.createLogger();
+        expect(mod.local).toBe(logger.local);
+    });
+});

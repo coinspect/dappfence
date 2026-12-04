@@ -96,12 +96,12 @@ export function createEventStream({ swContext, appStore, manifestService, taskMa
                 signal: AbortSignal.timeout(POST_TIMEOUT_MS),
             });
             if (!response?.ok) {
-                logger.error(`telemetry POST failed status=${response?.status ?? 0}`);
+                logger.local.warn(`telemetry POST failed status=${response?.status ?? 0}`);
                 return false;
             }
             return true;
         } catch (err) {
-            logger.error('telemetry POST threw:', err);
+            logger.local.warn('telemetry POST threw:', err);
             return false;
         }
     }
@@ -249,7 +249,7 @@ export function createEventStream({ swContext, appStore, manifestService, taskMa
         try {
             currentManifest = await manifestService.resolveManifest();
         } catch (err) {
-            logger.error(`[${name}] resolveManifest threw:`, err);
+            logger.local.warn(`[${name}] resolveManifest threw:`, err);
             return false;
         }
         return !!currentManifest.telemetryEndpoints?.events;
