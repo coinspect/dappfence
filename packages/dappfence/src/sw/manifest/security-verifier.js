@@ -19,6 +19,7 @@
 
 import {
     ASSET_TYPE,
+    CONTENT_ACTION_TYPE,
     enforcesCsp,
     isExecutableDestination,
     VERIFICATION_STATUS,
@@ -46,24 +47,24 @@ const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 const isRedirectStatus = (status) => REDIRECT_STATUSES.has(status);
 
 const ACTION_HANDLERS = {
-    allow: async (fileKey) => {
+    [CONTENT_ACTION_TYPE.ALLOW]: async (fileKey) => {
         logger.log(`⏭️  Skipping (allow): ${fileKey}`);
         return { status: VERIFICATION_STATUS.SKIPPED };
     },
-    deny: async (fileKey) => {
+    [CONTENT_ACTION_TYPE.DENY]: async (fileKey) => {
         logger.log(`❌ Denied by rule: ${fileKey}`);
         return { status: VERIFICATION_STATUS.DENIED_BY_RULE };
     },
-    rewrite: async (fileKey) => {
+    [CONTENT_ACTION_TYPE.REWRITE]: async (fileKey) => {
         logger.log(`↩️  Rewriting by rule: ${fileKey}`);
         return { status: VERIFICATION_STATUS.REWRITE };
     },
-    transform: handleTransform,
-    csp: async (fileKey) => {
+    [CONTENT_ACTION_TYPE.TRANSFORM]: handleTransform,
+    [CONTENT_ACTION_TYPE.CSP]: async (fileKey) => {
         logger.log(`⏭️  CSP-only (skip verify): ${fileKey}`);
         return { status: VERIFICATION_STATUS.CSP_PROTECTED };
     },
-    verify: async (fileKey, response, manifestInfo) => {
+    [CONTENT_ACTION_TYPE.VERIFY]: async (fileKey, response, manifestInfo) => {
         const hash = await response.calculateBodyHash();
         if (hash.status) {
             return hash;
@@ -455,7 +456,7 @@ export const securityVerifyAgainstManifest = async (req, response, manifestInfo,
     const { manifest } = manifestInfo;
     const fileKey = resolveManifestKey(req, locationHref, manifest, response);
     const actions = collectContentRuleActions(fileKey, req.destination, manifest?.contentRules);
-    const actionsToWalk = actions.length ? actions : [{ type: 'verify' }];
+    const actionsToWalk = actions.length ? actions : [{ type: CONTENT_ACTION_TYPE.VERIFY }];
     // Annotation needed because verdict() preserves literal types — without it
     // tsc would infer lastResult.status as the FILE_UNTRUSTED literal and flag
     // the SKIPPED comparison below as unreachable.

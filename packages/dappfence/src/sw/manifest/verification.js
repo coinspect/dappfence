@@ -1,4 +1,4 @@
-import { VERIFICATION_STATUS } from '../../core/constants.js';
+import { SIGNATURE_TYPE, VERIFICATION_STATUS } from '../../core/constants.js';
 import { recoverEthereumAddress, recoverPersonalSign } from '../../core/crypto.js';
 import { createLogger } from '../../core/logger.js';
 
@@ -9,8 +9,8 @@ import { createLogger } from '../../core/logger.js';
 const logger = createLogger();
 
 const MANIFEST_SIGNATURE_TYPES = {
-    'noble-secp256k1-recovered-eth': recoverEthereumAddress,
-    'personal-sign-alt': recoverPersonalSign,
+    [SIGNATURE_TYPE.NOBLE_SECP256K1_RECOVERED_ETH]: recoverEthereumAddress,
+    [SIGNATURE_TYPE.PERSONAL_SIGN_ALT]: recoverPersonalSign,
 };
 
 /**

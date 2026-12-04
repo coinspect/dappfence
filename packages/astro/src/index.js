@@ -388,6 +388,7 @@ export default function dappfence(options = {}) {
                     // scriptSrc URL appears in the manifest.
                     exclude: [...(opts.exclude || []), scriptSrcWebKey],
                     secretKey,
+                    signatureType: opts.manifestSignatureType,
                     outDir,
                     pages,
                     routes: resolvedRoutes,
