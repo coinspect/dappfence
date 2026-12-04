@@ -33,10 +33,55 @@ export const MSG = {
     MESSAGES: 'DAPPFENCE_MESSAGES',
 };
 
-export const MODE = {
+export const MODE = Object.freeze({
     REPORTING: 'reporting', // log to console and indexeddb
     PROTECTED: 'protected', // stop requests that are invalid
-};
+});
+/** @typedef {typeof MODE[keyof typeof MODE]} Mode */
+
+/**
+ * `pathRules[].type` values embedded verbatim in signed manifests.
+ * Changing a value is a breaking change — existing signed manifests would reject.
+ */
+export const PATH_RULE_TYPE = Object.freeze({
+    DIRECTORY_INDEX: 'directory-index',
+    HTML_EXTENSION: 'html-extension',
+    ERROR_PAGE: 'error-page',
+});
+/** @typedef {typeof PATH_RULE_TYPE[keyof typeof PATH_RULE_TYPE]} PathRuleType */
+
+/**
+ * `contentRules[].action.type` values embedded verbatim in signed manifests.
+ * Changing a value is a breaking change — existing signed manifests would reject.
+ */
+export const CONTENT_ACTION_TYPE = Object.freeze({
+    VERIFY: 'verify',
+    REWRITE: 'rewrite',
+    TRANSFORM: 'transform',
+    CSP: 'csp',
+    ALLOW: 'allow',
+});
+/** @typedef {typeof CONTENT_ACTION_TYPE[keyof typeof CONTENT_ACTION_TYPE]} ContentActionType */
+
+/**
+ * Manifest `signatureType` values. Each entry maps to a signature recovery
+ * implementation in sw/manifest/verification.js.
+ */
+export const SIGNATURE_TYPE = Object.freeze({
+    NOBLE_SECP256K1_RECOVERED_ETH: 'noble-secp256k1-recovered-eth',
+});
+/** @typedef {typeof SIGNATURE_TYPE[keyof typeof SIGNATURE_TYPE]} SignatureType */
+
+/**
+ * Manifest `logsMinLevel` values. Caps SW-side log volume per client.
+ */
+export const LOG_LEVEL = Object.freeze({
+    DEBUG: 'debug',
+    LOG: 'log',
+    WARN: 'warn',
+    ERROR: 'error',
+});
+/** @typedef {typeof LOG_LEVEL[keyof typeof LOG_LEVEL]} LogLevel */
 
 /**
  * Verification verdict for a single file or manifest.
@@ -183,3 +228,4 @@ export const enforcesCsp = (destination) => CSP_ENFORCING_DESTINATIONS.has(desti
 export const TRANSFORM = Object.freeze({
     NETLIFY_CDP: 'netlify-cdp',
 });
+/** @typedef {typeof TRANSFORM[keyof typeof TRANSFORM]} Transform */
