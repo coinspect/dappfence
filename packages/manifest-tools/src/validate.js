@@ -138,11 +138,7 @@ function validateContentRules(rules) {
         }
         assertEnum(`manifest.contentRules[${i}].action.type`, action.type, CONTENT_ACTION_TYPE);
         if (action.type === CONTENT_ACTION_TYPE.TRANSFORM) {
-            assertEnum(
-                `manifest.contentRules[${i}].action.transform`,
-                action.transform,
-                TRANSFORM
-            );
+            assertEnum(`manifest.contentRules[${i}].action.transform`, action.transform, TRANSFORM);
         }
     }
 }

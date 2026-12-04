@@ -35,12 +35,25 @@ export function recoverSigner(msgHash, signature) {
     return '0x' + secp.etc.bytesToHex(keccak.slice(-20));
 }
 
-export function recoverPersonalSign(msgHash, signature) {
-    const sigBytes = secp.etc.hexToBytes(signature);
+/**
+ * Wrap a keccak256 digest in the EIP-191 `personal_sign` envelope:
+ * keccak256("\x19Ethereum Signed Message:\n<len>" || digest).
+ * Single source of truth for the prefix — used by both `signManifest`
+ * (when producing PERSONAL_SIGN_ALT signatures) and `recoverPersonalSign`
+ * (when verifying them).
+ * @param {Uint8Array} msgHash - 32-byte keccak256 digest
+ * @returns {Uint8Array}
+ */
+export function applyPersonalSignPrefix(msgHash) {
     const prefix = '\x19Ethereum Signed Message:\n';
-    const messageHash = keccak_256(
+    return keccak_256(
         secp.etc.concatBytes(new TextEncoder('utf-8').encode(prefix + msgHash.length), msgHash)
     );
+}
+
+export function recoverPersonalSign(msgHash, signature) {
+    const sigBytes = secp.etc.hexToBytes(signature);
+    const messageHash = applyPersonalSignPrefix(msgHash);
     const compressedPubKey = secp.recoverPublicKey(sigBytes, messageHash, { prehash: false });
     const point = secp.Point.fromBytes(compressedPubKey);
     const keccak = keccak_256(point.toBytes(false).slice(1));
@@ -56,4 +69,5 @@ export function hexToBytes(hex) {
 }
 
 export const bytesToHex = secp.etc.bytesToHex;
+export const concatBytes = secp.etc.concatBytes;
 export const keccak256 = keccak_256;
