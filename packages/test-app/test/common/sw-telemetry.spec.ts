@@ -286,11 +286,76 @@ test.describe('telemetry pipeline', () => {
             ? swConsole.filter((m) => m.swUrl.includes('appSW='))
             : swConsole;
 
+        // `logger.local.*` lines emit to console (same prefix as regular logger
+        // calls) but deliberately skip the telemetry buffer — SW-plumbing traces
+        // and telemetry-pipeline internals opt out of their own drain to avoid
+        // amplification loops. The console→wire assertion below must exclude
+        // them. The unit test in logger.test.js locks in the "skipBuffer"
+        // invariant; this list mirrors each `logger.local.*` call site in the
+        // SW source one-to-one. Adding a `logger.local.*` call means adding a
+        // line here; the grep `logger\.local\.` under packages/dappfence/src
+        // should stay in lockstep with this list.
+        const LOCAL_ONLY_PATTERNS = [
+            // sw/main.js
+            /^Security SW fetch$/,
+            // sw/api-handler.js
+            /^Serving status endpoint$/,
+            /^Status report:/,
+            // sw/fetch-handler.js
+            /^applyIntegrityPolicy for url /,
+            /^Request: /, // emitted with %c styling; prefix already stripped
+            /^Handling API endpoint:/,
+            // sw/appsw-hooks.js
+            /^event type /,
+            // sw/security-processor.js
+            /^reportAfterFetch clientId=/,
+            /^reportOnClientRequest clientId=/,
+            /^reportOnPageLoad clientId=/,
+            /^reportOnSync lastChance=/,
+            // sw/manifest/manifest-service.js — note: manifest-loader.js logs
+            // "Resolved manifest from network …" via `logger.log` (buffered,
+            // ships to wire), so this pattern must match only the `.local.log`
+            // shape "Resolved manifest <ver> with mode <mode>".
+            /^Resolved manifest \S+ with mode /,
+            // sw/manifest/manifest-loader.js — cache-hit trace swapped to
+            // `logger.local.log` by the permissive-normalization commit on
+            // feat/sw-signed-envelope; a harmless no-op on lower branches
+            // where the line is still `logger.debug` (below default level).
+            /^Resolved manifest from cache /,
+            // sw/telemetry/event-stream.js
+            /^telemetry POST failed status=/,
+            /^telemetry POST threw:/,
+            /^\[[a-z-]+\] resolveManifest threw:/,
+            // sw/telemetry/stream-driver.js
+            /^\[[a-z-]+\] sendLoop: canRun=false;/,
+            /^\[[a-z-]+\] sendLoop: backoff active,/,
+            /^\[[a-z-]+\] init threw:/,
+            /^\[[a-z-]+\] sendLoop: nothing waiting;/,
+            /^\[[a-z-]+\] unknown tryToSend result:/,
+            /^\[[a-z-]+\] send tick threw:/,
+            // sw/telemetry/task-manager.js
+            /^\[tm\] keepalive released$/,
+            /^\[tm\] attach skipped:/,
+            /^\[tm\] hopped to sync;/,
+            /^\[tm\] hop skipped:/,
+            /^\[tm\] hopped;/,
+            // sw/telemetry/log-stream.js
+            /^\[[a-z-]+\] POST failed status=/,
+            /^\[[a-z-]+\] POST threw:/,
+            // sw/storage/telemetry-batches-store.js
+            /^telemetryBatchesStore\.createBatch: no unclaimed verdicts$/,
+            /^Error reading retry key for stream:/,
+            /^telemetryBatchesStore\.purge: rate-limited;/,
+            /^telemetryBatchesStore\.purge: no stale sent batches$/,
+        ];
+        const isLocalOnly = (body: string) => LOCAL_ONLY_PATTERNS.some((re) => re.test(body));
+
         // Strip the [ts] [context] prefix so the console body is the raw first arg.
         const LOGGER_PREFIX = /^(?:%c)?\[\d{2}:\d{2}:\d{2}\.\d{3}] \[DappFence SW] /;
         const consoleBodies = swLines
             .filter((m) => LOGGER_PREFIX.test(m.text))
-            .map((m) => ({ type: m.type, body: m.text.replace(LOGGER_PREFIX, '') }));
+            .map((m) => ({ type: m.type, body: m.text.replace(LOGGER_PREFIX, '') }))
+            .filter(({ body }) => !isLocalOnly(body));
 
         // Wire side — expand dedup counts so one wire entry per console line.
         const envelopes = await listCapturesAt(swHelper, '/capture/logs');
