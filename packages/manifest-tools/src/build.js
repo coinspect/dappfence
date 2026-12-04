@@ -4,7 +4,9 @@
  */
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { SIGNATURE_TYPE } from '@dappfence/core/constants';
 import {
+    applyPersonalSignPrefix,
     sign,
     ethereumAddress,
     getPublicKey,
@@ -12,20 +14,14 @@ import {
     keccak256,
     recoverSigner,
 } from './crypto.js';
+import { assertValidManifestPayload } from './validate.js';
 
 /**
- * Signature types `signManifest` can actually produce. The SW's runtime
- * verifier (`packages/dappfence/src/sw/manifest/verification.js`) recognizes
- * more `manifestSignatureType` values than this build-time signer
- * implements (e.g. `'personal-sign-alt'`, used only by test-app's
- * interactive wallet-signing flow, which builds its manifest by hand rather
- * than through `signManifest`). Every integration option that exposes
- * `manifestSignatureType` must validate against this list — otherwise a
- * manifest gets signed with `noble-secp256k1-recovered-eth` regardless,
- * while the script tag declares a different type, and the SW rejects the
- * mismatch as an unsupported/invalid signature.
+ * Signature types `signManifest` can produce. Mirrors the SW verifier's
+ * `MANIFEST_SIGNATURE_TYPES` so that the enum and the signer walk in lockstep:
+ * anything the SW verifies, `signManifest` can emit, and vice-versa.
  */
-export const SUPPORTED_SIGNATURE_TYPES = ['noble-secp256k1-recovered-eth'];
+export const SUPPORTED_SIGNATURE_TYPES = Object.values(SIGNATURE_TYPE);
 
 /**
  * Calculate SHA-256 hash of a file buffer or path.
@@ -50,25 +46,57 @@ export function calculateStringHash(content) {
 
 /**
  * Sign a manifest payload and return the signed JSON string.
+ *
+ * Validates the payload shape against the DF enum set (MODE, PATH_RULE_TYPE,
+ * CONTENT_ACTION_TYPE, TRANSFORM, SIGNATURE_TYPE, LOG_LEVEL) and throws loud
+ * on any unknown value — a typo like `mode: 'PROTECTED'` fails the build
+ * instead of silently shipping a manifest the SW ignores.
+ *
+ * `signatureType` selects which recovery scheme the signature targets. The
+ * NOBLE_SECP256K1_RECOVERED_ETH path signs the keccak256 of the JSON directly
+ * (matches `recoverEthereumAddress` in the SW). PERSONAL_SIGN_ALT wraps the
+ * digest in EIP-191's `"\x19Ethereum Signed Message:\n<len>"` envelope before
+ * signing (matches `recoverPersonalSign`, what a wallet's eth_personalSign
+ * produces).
+ *
+ * Unit tests that need to sign a partial/mocked payload may pass
+ * `{ skipValidation: true }` to bypass the check.
+ *
  * @param {object} manifestData - The manifest payload (e.g. { files: { ... }, metadata: { ... } })
  * @param {object} keys
  * @param {string|Uint8Array} keys.secretKey - Hex string (with or without 0x) or raw bytes
+ * @param {string} [keys.signatureType] - A `SIGNATURE_TYPE` value (default NOBLE_SECP256K1_RECOVERED_ETH)
+ * @param {boolean} [keys.skipValidation=false] - Opt out of schema validation (tests only)
  * @returns {{ pay: object, sig: string, identity: string, signatureType: string }}
  */
-export function signManifest(manifestData, { secretKey }) {
+export function signManifest(
+    manifestData,
+    {
+        secretKey,
+        signatureType = SIGNATURE_TYPE.NOBLE_SECP256K1_RECOVERED_ETH,
+        skipValidation = false,
+    }
+) {
+    if (!SUPPORTED_SIGNATURE_TYPES.includes(signatureType)) {
+        throw new Error(
+            `signManifest: unsupported signatureType ${JSON.stringify(signatureType)} ` +
+                `(supported: ${SUPPORTED_SIGNATURE_TYPES.join(', ')})`
+        );
+    }
+    if (!skipValidation) {
+        assertValidManifestPayload(manifestData);
+    }
     const skBytes =
         typeof secretKey === 'string' ? hexToBytes(secretKey.replace(/^0x/, '')) : secretKey;
     const pkBytes = getPublicKey(skBytes);
     const identity = ethereumAddress(pkBytes);
     const msg = new TextEncoder('utf-8').encode(JSON.stringify(manifestData, null, 2));
-    const msgHash = keccak256(msg);
+    let msgHash = keccak256(msg);
+    if (signatureType === SIGNATURE_TYPE.PERSONAL_SIGN_ALT) {
+        msgHash = applyPersonalSignPrefix(msgHash);
+    }
     const sig = sign(msgHash, skBytes);
-    return {
-        pay: manifestData,
-        sig,
-        identity,
-        signatureType: 'noble-secp256k1-recovered-eth',
-    };
+    return { pay: manifestData, sig, identity, signatureType };
 }
 
 /**

@@ -5,7 +5,11 @@
 
 // ── contentRules ─────────────────────────────────────────────────────────────
 
+import { CONTENT_ACTION_TYPE, PATH_RULE_TYPE } from '../../core/constants.js';
 import { decodePathname } from './verification.js';
+
+/** @typedef {import('../../core/constants.js').PathRuleType} PathRuleType */
+/** @typedef {import('../../core/constants.js').ContentActionType} ContentActionType */
 
 /**
  * @param {object|undefined} condition
@@ -41,7 +45,7 @@ export const collectContentRuleActions = (fileKey, destination, contentRules = [
  * Apply a single named pathRule type to a pathname and return the candidate key,
  * or null if the rule does not succeed (candidate not in files).
  *
- * @param {object} rule
+ * @param {{ type: PathRuleType, match?: string, resolveAs?: string }} rule
  * @param {string} pathname
  * @param {object} files - manifest files map
  * @returns {string|null}
@@ -54,7 +58,7 @@ const applyPathRule = (rule, pathname, files) => {
     const lastSegment = pathname.split('/').pop();
     const hasExtension = lastSegment.includes('.');
 
-    if (rule.type === 'directory-index') {
+    if (rule.type === PATH_RULE_TYPE.DIRECTORY_INDEX) {
         if (hasExtension) {
             return null;
         }
@@ -63,7 +67,7 @@ const applyPathRule = (rule, pathname, files) => {
         return files[candidate] !== undefined ? candidate : null;
     }
 
-    if (rule.type === 'html-extension') {
+    if (rule.type === PATH_RULE_TYPE.HTML_EXTENSION) {
         if (hasExtension || pathname.endsWith('/')) {
             return null;
         }
@@ -76,7 +80,7 @@ const applyPathRule = (rule, pathname, files) => {
 
 // Predicate: rule participates in normal key resolution (not an error-page fallback rule).
 const isApplicableRule = (pathname) => (r) =>
-    r.type !== 'error-page' &&
+    r.type !== PATH_RULE_TYPE.ERROR_PAGE &&
     (!r.condition?.urlFilter || pathname.startsWith(r.condition.urlFilter));
 
 // Predicate: rule is an error-page fallback matching the response status and request
@@ -84,7 +88,7 @@ const isApplicableRule = (pathname) => (r) =>
 // existing contentRule / files lookup decides byte-hash vs CSP-only vs unknown-key,
 // exactly like any normal navigation. Used as pathRules.find(isErrorPageRule(...)).
 const isErrorPageRule = (pathname, destination, status) => (r) =>
-    r.type === 'error-page' &&
+    r.type === PATH_RULE_TYPE.ERROR_PAGE &&
     r.status === status &&
     r.url &&
     matchesCondition(r.condition, pathname, destination);
@@ -163,6 +167,6 @@ export const isRequestAllowed = (req, locationHref, manifest) => {
     if (!manifest) return false;
     const key = resolveManifestKey(req, locationHref, manifest);
     return collectContentRuleActions(key, req.destination, manifest.contentRules).some(
-        (a) => a.type === 'allow'
+        (a) => a.type === CONTENT_ACTION_TYPE.ALLOW
     );
 };
