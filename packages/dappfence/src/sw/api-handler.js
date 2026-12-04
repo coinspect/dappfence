@@ -26,7 +26,7 @@ export function createApiHandler({ onSecurityViolation, appStore }) {
     }
 
     async function handleStatus(_request) {
-        logger.log('Serving status endpoint');
+        logger.local.log('Serving status endpoint');
         const latest = await trustedManifestStore.getLatest();
         const appVersion = latest?.appVersion ?? null;
         const trustedManifest = latest?.manifest;
@@ -47,7 +47,7 @@ export function createApiHandler({ onSecurityViolation, appStore }) {
                 activeBlocks: blockHistory.filter((b) => b.active).length,
             },
         };
-        logger.log('Status report:', JSON.stringify(status.stats));
+        logger.local.log('Status report:', JSON.stringify(status.stats));
         return new Response(JSON.stringify(status, null, 2), {
             headers: { 'Content-Type': 'application/json' },
         });

@@ -80,6 +80,9 @@ export function createSecurityFetchHandler({
             url: request.url,
             httpStatus: response.status,
         });
+        logger.local.log(
+            `applyIntegrityPolicy for url ${request.url} mustBlock ${mustBlock} mode: ${ctx.mode}, status: ${verificationResult.status?.description}`
+        );
 
         if (verificationResult.status === VERIFICATION_STATUS.REWRITE) {
             return createRewriteResponse(response);
@@ -109,7 +112,7 @@ export function createSecurityFetchHandler({
         const url = new URL(request.url);
         const clientId = request.mode === 'navigate' ? event.resultingClientId : event.clientId;
 
-        logger.log(
+        logger.local.log(
             `%cRequest: ${request.url} method:${request.method} mode:${request.mode} destination:${request.destination === '' ? 'empty' : request.destination} clientId:${clientId} credentials:${request.credentials}`,
             'color:cyan'
         );
@@ -120,7 +123,7 @@ export function createSecurityFetchHandler({
         // probes behave like any other asset request and don't reveal
         // DappFence via the warning redirect.
         if (url.pathname.startsWith(API_PREFIX)) {
-            logger.log('Handling API endpoint:', url.pathname);
+            logger.local.log('Handling API endpoint:', url.pathname);
             const response = await handleApiEndpoint(url.pathname, request);
             if (response) {
                 return response;
