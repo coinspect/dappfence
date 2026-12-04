@@ -83,7 +83,7 @@ export function createStreamDriver(spec) {
 
     async function sendLoop(isSyncAttempt) {
         if (!(await logger.withDebugLog(() => canRun()))) {
-            logger.debug(`[${name}] sendLoop: canRun=false; exiting`);
+            logger.local.log(`[${name}] sendLoop: canRun=false; exiting`);
             return DONE;
         }
 
@@ -94,7 +94,7 @@ export function createStreamDriver(spec) {
                 )) ?? RETRY_DEFAULT;
             const delta = state.nextAttemptAt - Date.now();
             if (delta > 0) {
-                logger.debug(`[${name}] sendLoop: backoff active, +${delta}ms to go`);
+                logger.local.log(`[${name}] sendLoop: backoff active, +${delta}ms to go`);
                 return DONE;
             }
         }
@@ -109,7 +109,7 @@ export function createStreamDriver(spec) {
         try {
             await logger.withDebugLog(() => init());
         } catch (err) {
-            logger.error(`[${name}] init threw:`, err);
+            logger.local.warn(`[${name}] init threw:`, err);
             return DONE;
         }
 
@@ -131,16 +131,16 @@ export function createStreamDriver(spec) {
                             sendScheduled = false;
                             continue;
                         }
-                        logger.debug(`[${name}] sendLoop: nothing waiting; nothing to send`);
+                        logger.local.log(`[${name}] sendLoop: nothing waiting; nothing to send`);
                         return DONE;
                     default: {
-                        logger.error(`[${name}] unknown tryToSend result: ${result}`);
+                        logger.local.warn(`[${name}] unknown tryToSend result: ${result}`);
                         return RETRY;
                     }
                 }
             }
         } catch (err) {
-            logger.error(`[${name}] send tick threw:`, err);
+            logger.local.warn(`[${name}] send tick threw:`, err);
             return RETRY;
         }
     }

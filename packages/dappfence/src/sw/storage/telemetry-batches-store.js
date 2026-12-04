@@ -91,7 +91,9 @@ export function createTelemetryBatchesStore(db) {
                     const allVerdicts = await verificationResults.getAll();
                     const unclaimedVerdicts = allVerdicts.filter((v) => !v.batchId);
                     if (unclaimedVerdicts.length === 0) {
-                        logger.debug('telemetryBatchesStore.createBatch: no unclaimed verdicts');
+                        logger.local.log(
+                            'telemetryBatchesStore.createBatch: no unclaimed verdicts'
+                        );
                         return null;
                     }
 
@@ -141,7 +143,7 @@ export function createTelemetryBatchesStore(db) {
                 retryCache.set(stream, val);
                 return val;
             } catch (error) {
-                logger.error(`Error reading retry key for stream: ${stream}`, error);
+                logger.local.warn(`Error reading retry key for stream: ${stream}`, error);
             }
             return null;
         },
@@ -204,7 +206,7 @@ export function createTelemetryBatchesStore(db) {
         async purge(cutoffMs) {
             const now = Date.now();
             if (now - lastPurgeAt < PURGE_RATE_LIMIT_MS) {
-                logger.debug('telemetryBatchesStore.purge: rate-limited; skipping');
+                logger.local.log('telemetryBatchesStore.purge: rate-limited; skipping');
                 return;
             }
             lastPurgeAt = now;
@@ -212,7 +214,7 @@ export function createTelemetryBatchesStore(db) {
                 const all = await telemetryBatches.getAll();
                 const stale = all.filter((batch) => batch.sentAt && batch.sentAt < cutoffMs);
                 if (stale.length === 0) {
-                    logger.debug('telemetryBatchesStore.purge: no stale sent batches');
+                    logger.local.log('telemetryBatchesStore.purge: no stale sent batches');
                     return;
                 }
                 await Promise.all(stale.map((batch) => telemetryBatches.delete(batch.id)));
