@@ -22,15 +22,21 @@
                  'strict-dynamic' is present, in which case the URL wildcard
                  is ignored and the external is blocked too.
         -->
-        <script nonce="csptest123">
-            window.__inlineNonceRan = 'ran';
-        </script>
-        <script>
-            window.__inlineNoNonceRan = 'ran';
-        </script>
-        <script nonce="wrong">
-            window.__inlineWrongNonceRan = 'ran';
-        </script>
+        <!--
+            Do NOT indent the inline script bodies below. CSP3 §4.2.3 caps the
+            SecurityPolicyViolationEvent.sample at the first 40 characters of
+            the raw inline source (newline and leading spaces count). Firefox
+            follows the spec literally; chromium trims leading whitespace
+            first. Keeping these on a single line (no leading \n or indent)
+            means both browsers surface the full marker name, so
+            browser-csp.spec.ts can pin which <script> tripped each violation.
+        -->
+        <!-- prettier-ignore -->
+        <script nonce="csptest123">window.__inlineNonceRan = 'ran';</script>
+        <!-- prettier-ignore -->
+        <script>window.__inlineNoNonceRan = 'ran';</script>
+        <!-- prettier-ignore -->
+        <script nonce="wrong">window.__inlineWrongNonceRan = 'ran';</script>
         <script src="http://csp-nonce-external.test/csp-tests/probe-a.js"></script>
     </body>
 </html>
