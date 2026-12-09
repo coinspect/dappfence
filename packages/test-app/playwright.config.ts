@@ -26,57 +26,73 @@ function findLibFakeTime(searchDir: string): string | undefined {
     }
 }
 
-const projectsPerEnv = (env: string) => [
-    ...// to slow to run them all the time, they are used to measure automatic cache invalidation.
-    (process.env.RUN_FAKETIME_TESTS
-        ? [
-              {
-                  name: 'fake-time-' + env,
-                  testMatch: [`**/*.faketime.ts`],
-                  use: {
-                      ...devices['Desktop Chrome'],
-                      launchOptions: {
-                          env: {
-                              ...process.env,
-                              LD_PRELOAD: findLibFakeTime('/usr/lib'),
-                              // FAKETIME_UPDATE_TIMESTAMP_FILE: '1',
-                              // FAKETIME_CACHE_DURATION: '1',
-                              FAKETIME_DONT_RESET: '1',
-                              // NO_CACHE is required despite the ~400x slowdown per navigation:
-                              // Chromium's SW 24h-update check runs in a non-renderer process
-                              // (browser/storage-partition). FAKETIME_CACHE_DURATION means each
-                              // process has its own cache window, so setFakeTime can appear to
-                              // land in the renderer (Date.now() shows the jump) while the
-                              // SW-update process still sees stale time, silently false-passing
-                              // or false-failing timing tests. NO_CACHE is the only mode where
-                              // every process sees the jump at the same moment.
-                              FAKETIME_NO_CACHE: '1',
-                              FAKETIME_DONT_FAKE_MONOTONIC: '1',
-                              FAKETIME_TIMESTAMP_FILE: path.join(
-                                  os.tmpdir(),
-                                  `faketime-${crypto.randomBytes(4).toString('hex')}.txt`
-                              ),
+// By default both browsers run; set PW_TEST_SKIP_CHROMIUM=1 or PW_TEST_SKIP_FIREFOX=1 to narrow a run.
+const browsers = [
+    {
+        name: 'chromium',
+        device: devices['Desktop Chrome'],
+        skip: !!process.env.PW_TEST_SKIP_CHROMIUM,
+    },
+    {
+        name: 'firefox',
+        device: devices['Desktop Firefox'],
+        skip: !!process.env.PW_TEST_SKIP_FIREFOX,
+    },
+].filter((b) => !b.skip);
+
+const projectsPerEnv = (env: string) =>
+    browsers.flatMap(({ name: browser, device }) => [
+        ...// to slow to run them all the time, they are used to measure automatic cache invalidation.
+        (process.env.RUN_FAKETIME_TESTS
+            ? [
+                  {
+                      name: `fake-time-${env}-${browser}`,
+                      metadata: { env },
+                      testMatch: [`**/*.faketime.ts`],
+                      use: {
+                          ...device,
+                          launchOptions: {
+                              env: {
+                                  ...process.env,
+                                  LD_PRELOAD: findLibFakeTime('/usr/lib'),
+                                  // FAKETIME_UPDATE_TIMESTAMP_FILE: '1',
+                                  // FAKETIME_CACHE_DURATION: '1',
+                                  FAKETIME_DONT_RESET: '1',
+                                  // NO_CACHE is required despite the ~400x slowdown per navigation:
+                                  // Chromium's SW 24h-update check runs in a non-renderer process
+                                  // (browser/storage-partition). FAKETIME_CACHE_DURATION means each
+                                  // process has its own cache window, so setFakeTime can appear to
+                                  // land in the renderer (Date.now() shows the jump) while the
+                                  // SW-update process still sees stale time, silently false-passing
+                                  // or false-failing timing tests. NO_CACHE is the only mode where
+                                  // every process sees the jump at the same moment.
+                                  FAKETIME_NO_CACHE: '1',
+                                  FAKETIME_DONT_FAKE_MONOTONIC: '1',
+                                  FAKETIME_TIMESTAMP_FILE: path.join(
+                                      os.tmpdir(),
+                                      `faketime-${crypto.randomBytes(4).toString('hex')}.txt`
+                                  ),
+                              },
                           },
                       },
                   },
-              },
-          ]
-        : []),
-    ...['reporting-test-' + env].map((name) => ({
-        name,
-        testMatch: [`${name}/**/*.spec.ts`],
-        use: {
-            ...devices['Desktop Chrome'],
-        },
-    })),
-    ...['simple-app', 'simple-app-sw-fixed', 'simple-app-sw-capture'].map((name) => ({
-        name: `${name}-${env}`,
-        testMatch: [`${name}/**/*.spec.ts`, 'common/**/*.spec.ts'],
-        use: {
-            ...devices['Desktop Chrome'],
-        },
-    })),
-];
+              ]
+            : []),
+        ...['reporting-test-' + env].map((name) => ({
+            name: `${name}-${browser}`,
+            testMatch: [`${name}/**/*.spec.ts`],
+            use: {
+                ...device,
+            },
+        })),
+        ...['simple-app', 'simple-app-sw-fixed', 'simple-app-sw-capture'].map((name) => ({
+            name: `${name}-${env}-${browser}`,
+            testMatch: [`${name}/**/*.spec.ts`, 'common/**/*.spec.ts'],
+            use: {
+                ...device,
+            },
+        })),
+    ]);
 
 /**
  * Read environment variables from a file.

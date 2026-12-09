@@ -136,6 +136,17 @@ export async function removeSiteLock(page: Page) {
     await page.getByRole('button', { name: 'Remove Site Lock' }).click();
 }
 
+function projectToAppName(projectName: string): string {
+    const match = projectName.match(/^(.+)-(chromium|firefox)$/);
+    if (!match) {
+        throw new Error(
+            `Unexpected Playwright project name "${projectName}": expected a "-chromium" or "-firefox" suffix. ` +
+                `If you added a new browser to playwright.config.ts, update projectToAppName to accept it.`
+        );
+    }
+    return match[1];
+}
+
 export function formatRequestLogMessage(r: Request) {
     const redirected = r.redirectedFrom();
 
@@ -477,7 +488,7 @@ async function swHelper(
         },
         async setVersion(version: string, projectName: string) {
             await swHelper.setServerTestParameters({
-                appName: projectName || testInfo.project.name,
+                appName: projectName || projectToAppName(testInfo.project.name),
                 appVersion: version || 'latest',
             });
         },
@@ -499,7 +510,7 @@ async function swHelper(
                 data: {
                     testId: testInfo.testId,
                     testTitle: testInfo.title,
-                    appName: testInfo.project.name,
+                    appName: projectToAppName(testInfo.project.name),
                     appVersion: 'latest',
                     ...testParametersCache,
                 },
