@@ -491,9 +491,7 @@ test('report-only manifest: violating script executes AND report POSTs to /captu
     // install- or execute-time; chromium is silent until click, firefox reports
     // both). Filter to the actual target — the inline <script> we injected —
     // before asserting shape.
-    const inlineScriptHits = listenerHits.filter(
-        (v) => v.effectiveDirective === 'script-src-elem'
-    );
+    const inlineScriptHits = listenerHits.filter((v) => v.effectiveDirective === 'script-src-elem');
     expect(inlineScriptHits.length).toBeGreaterThan(0);
     for (const v of inlineScriptHits) {
         expect(v.blockedURI).toBe('inline');
@@ -502,9 +500,7 @@ test('report-only manifest: violating script executes AND report POSTs to /captu
     expect(inlineScriptHits.find((v) => v.sample.includes('__violation'))).toBeDefined();
 
     const posted = await readCapturedReports(request, listenerHits.length);
-    const inlineScriptPosted = posted.filter(
-        (r) => r['effective-directive'] === 'script-src-elem'
-    );
+    const inlineScriptPosted = posted.filter((r) => r['effective-directive'] === 'script-src-elem');
     expect(inlineScriptPosted.length).toBeGreaterThan(0);
     for (const r of inlineScriptPosted) {
         expect(r['blocked-uri']).toBe('inline');
