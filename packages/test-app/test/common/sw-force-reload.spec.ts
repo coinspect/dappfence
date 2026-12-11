@@ -25,22 +25,17 @@ test.describe('after force reload (Ctrl-F5)', () => {
         await expect(page).toHaveTitle('Security Warning - Content Blocked');
     });
 
-    test('should claim control but not block programmatic fetches (ajax)', async ({
+    test('should claim control and verify programmatic fetches of build files', async ({
         page,
         swHelper,
     }) => {
-        // Programmatic fetch() calls have destination="" and are intentionally
-        // skipped by DappFence. Only browser-initiated resource loads (scripts,
-        // navigation) are subject to integrity verification.
+        // fetch() has destination="": verified because /app.js is a file in the manifest.
         await swHelper.interceptAndModifyPageContent('**/app.js');
 
-        await page.evaluate(async () => {
-            const res = await fetch('/app.js');
-            await res.text();
-        });
+        await page.evaluate(() => fetch('/app.js').catch(() => {}));
 
-        await expect(page).toHaveTitle('DappFence - Manifest Mode Example');
-        await expect(page).not.toHaveURL(/.*\/sw-api/);
+        await page.waitForURL(/.*\/sw-api/);
+        await expect(page).toHaveTitle('Security Warning - Content Blocked');
     });
 });
 
