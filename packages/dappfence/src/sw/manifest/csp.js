@@ -37,6 +37,7 @@ const matchCspPageEntry = (pages, fileKey) => {
  *     requireTrustedTypesFor:  true,                            // emit `require-trusted-types-for 'script'` — forces DOM sinks through a Trusted Types policy. Apps must call trustedTypes.createPolicy() or sinks throw.
  *     trustedTypes:            ["default", "my-policy"],        // trusted-types policy allowlist; raw tokens (policy names bare, keywords like 'none' / 'allow-duplicates' quoted). Only emitted when set.
  *     sandbox:                 ["allow-scripts", "allow-same-origin"], // emit `sandbox <tokens>` — applies iframe-sandbox restrictions to the response document itself. Only emitted when set (opt-in only — this directive cannot be reversed by document content).
+ *     wasmUnsafeEval:          false,                           // emit `script-src 'wasm-unsafe-eval'`: lets the page compile WebAssembly
  *     pages: { "/": { scripts: ["sha256-..."], attrs: [...] } }
  *   }
  *
@@ -44,8 +45,9 @@ const matchCspPageEntry = (pages, fileKey) => {
  * includes `'self'` (plus `data:` for img-src, `'unsafe-inline'` for style-src). The
  * manifest can widen origins but cannot introduce `'unsafe-*'` keywords or `*` wildcards.
  * Directives that are always-locked (`script-*`, `object-src`, `base-uri`) have no
- * manifest knob because loosening them would undermine the model. `worker-src` is
- * pass-through (default `'self'`): apps can tighten (e.g. `['none']` to block all
+ * manifest knob because loosening them would undermine the model. The one exception is
+ * `wasmUnsafeEval`: a boolean that adds only `'wasm-unsafe-eval'` to `script-src`.
+ * `worker-src` is pass-through (default `'self'`): apps can tighten (e.g. `['none']` to block all
  * worker/SW registration — note: this bricks our own SW's `registration.update()`
  * calls but Chromium's 24h Soft Update bypasses CSP anyway, see crbug.com/40083537)
  * or widen (allow specific worker URLs) at their own discretion.
@@ -141,6 +143,7 @@ export function buildCspHeader(fileKey, response, manifest, nonce) {
     const directives = [
         "default-src 'none'",
         `script-src-elem ${scriptElemParts.join(' ')}`,
+        ...(csp.wasmUnsafeEval === true ? ["script-src 'wasm-unsafe-eval'"] : []),
         `style-src ${styleSrcParts.join(' ')}`,
         `img-src ${imgSrcParts.join(' ')}`,
         `font-src ${fontSrcParts.join(' ')}`,

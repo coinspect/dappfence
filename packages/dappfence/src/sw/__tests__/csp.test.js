@@ -479,3 +479,23 @@ describe('buildCspHeader — origin CSP stripping', () => {
         });
     });
 });
+
+describe('buildCspHeader — wasmUnsafeEval', () => {
+    const scriptSrc = (header) => header.split('; ').find((d) => d.startsWith('script-src '));
+
+    it('emits no script-src by default', () => {
+        expect(scriptSrc(csp({}))).toBeUndefined();
+    });
+
+    it('adds only wasm-unsafe-eval to script-src', () => {
+        expect(scriptSrc(csp({ csp: { wasmUnsafeEval: true } }))).toBe(
+            "script-src 'wasm-unsafe-eval'"
+        );
+    });
+
+    it('is enabled only by the boolean true', () => {
+        for (const value of ['true', 1, ["'unsafe-inline'"]]) {
+            expect(scriptSrc(csp({ csp: { wasmUnsafeEval: value } }))).toBeUndefined();
+        }
+    });
+});

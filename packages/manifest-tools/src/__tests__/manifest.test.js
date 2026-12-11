@@ -203,6 +203,23 @@ describe('generateManifest', () => {
         expect(manifest.pay.contentRules).toEqual([]);
     });
 
+    it('writes the wasmUnsafeEval opt-in to the manifest', async () => {
+        const outDir = await setup();
+        await generateManifest({
+            outDir,
+            manifestPath: 'integrity-manifest.json',
+            exclude: [],
+            mode: 'protected',
+            logger: LOGGER,
+            scriptAttrs: MINIMAL,
+            csp: { wasmUnsafeEval: true },
+        });
+        const manifest = JSON.parse(
+            await fs.readFile(path.join(outDir, 'integrity-manifest.json'), 'utf8')
+        );
+        expect(manifest.pay.csp).toMatchObject({ wasmUnsafeEval: true });
+    });
+
     it('merges scriptHash into files without counting it as a pre-computed hash', async () => {
         const outDir = await setup();
         const logs = [];

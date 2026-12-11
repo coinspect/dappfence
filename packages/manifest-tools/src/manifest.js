@@ -278,6 +278,7 @@ export async function walk(base, dir, excludes, pathPrefix = '') {
  *                                               defer to the SW's `csp_report_sample` flag (dev=true, prod=false).
  *   @param {object}   [opts.csp.pages]               - Pre-built { pageKey: {scripts,attrs} } map for SSR routes.
  *                                                      Static HTML pages are extracted automatically during the walk.
+ *   @param {boolean}  [opts.csp.wasmUnsafeEval]      - Add `'wasm-unsafe-eval'` to script-src (WebAssembly).
  * @param {object}   [opts.messages]        - Text overrides for the warning page and emergency panel,
  *                                           `{ [locale]: { [key]: text } }` (see loadMessages in
  *                                           messages.js). Validated, then signed with the payload;
@@ -388,6 +389,7 @@ export async function generateManifest({
                 ? { upgradeInsecureRequests: csp.upgradeInsecureRequests }
                 : {}),
             ...(typeof csp?.reportSample === 'boolean' ? { reportSample: csp.reportSample } : {}),
+            ...(csp?.wasmUnsafeEval === true ? { wasmUnsafeEval: true } : {}),
             pages: cspPages,
         },
         ...(messages && { messages: assertValidMessages(messages) }),
