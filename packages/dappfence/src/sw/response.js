@@ -254,19 +254,28 @@ export function createRewriteResponse(response) {
 }
 
 /**
- * Returns a new Response with the given headers applied wholesale.
+ * Rewraps a Response's body into a fresh Response, optionally substituting
+ * the headers. Two use cases converge here:
  *
- * Callers (currently the verifier's CSP handler) are responsible for building
- * the complete Headers instance — that's where the trust-model decisions live
- * (which origin headers to strip, which to preserve, which SW-derived headers
- * to set). See `manifest/csp.js` § `buildCspHeader` and
- * `docs/csp-injection-strategy.md`.
+ *   1. Header substitution (currently the verifier's CSP handler). Callers
+ *      are responsible for building the complete Headers instance — that's
+ *      where the trust-model decisions live (which origin headers to strip,
+ *      which to preserve, which SW-derived headers to set). See
+ *      `manifest/csp.js` § `buildCspHeader` and `docs/csp-injection-strategy.md`.
+ *   2. Flattening a SW-consumed redirect. When `fetch(request)` follows a
+ *      redirect internally, the resulting Response has `url === finalUrl`
+ *      and `redirected === true`. Firefox treats that URL mismatch as an
+ *      implicit internal redirect of the intercepted channel (Bugzilla
+ *      1222008 / 1486445), which currently hangs for script subresources.
+ *      Rewrapping drops `url` / `redirected` so the Response looks native to
+ *      the original request URL.
  *
  * @param {Response} response
- * @param {Headers | Record<string, string>} headers
+ * @param {Headers | Record<string, string>} [headers] - defaults to the
+ *     response's own headers (pure rewrap, no substitution).
  * @returns {Response}
  */
-export function injectResponseHeaders(response, headers) {
+export function materializeResponse(response, headers = response.headers) {
     return new Response(response.body, {
         status: response.status,
         statusText: response.statusText,
