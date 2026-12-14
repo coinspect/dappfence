@@ -508,9 +508,13 @@ describe('withDappfence', () => {
     });
 
     it('rejects a manifestSignatureType the build-time signer cannot produce', () => {
-        expect(() => withDappfence({ manifestSignatureType: 'personal-sign-alt' })).toThrow(
-            /manifestSignatureType "personal-sign-alt" is not supported/
+        expect(() => withDappfence({ manifestSignatureType: 'unknown-scheme' })).toThrow(
+            /manifestSignatureType "unknown-scheme" is not supported/
         );
+    });
+
+    it('accepts personal-sign-alt now that signManifest produces it', () => {
+        expect(() => withDappfence({ manifestSignatureType: 'personal-sign-alt' })).not.toThrow();
     });
 });
 

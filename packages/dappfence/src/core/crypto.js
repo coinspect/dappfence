@@ -52,20 +52,26 @@ export function recoverEthereumAddress(msg, signature) {
 }
 
 /**
+ * Wrap a keccak256 digest in the EIP-191 `personal_sign` envelope:
+ * keccak256("\x19Ethereum Signed Message:\n<len>" || digest). Single
+ * source of truth for the prefix on the SW side — any verifier that
+ * handles a wallet eth_personalSign signature routes through this.
+ * @param {Uint8Array} msgHash - 32-byte keccak256 digest
+ * @returns {Uint8Array}
+ */
+export function applyPersonalSignPrefix(msgHash) {
+    const prefix = '\x19Ethereum Signed Message:\n';
+    return keccak_256(etc.concatBytes(new TextEncoder().encode(prefix + msgHash.length), msgHash));
+}
+
+/**
  * Recover Ethereum address from a wallet personal_sign message using the signature.
  * @param {Uint8Array} msg - The original message bytes
  * @param {string} signature - Hex-encoded signature
  * @returns {string} Recovered Ethereum address
  */
 export function recoverPersonalSign(msg, signature) {
-    const msgHash = keccak_256(msg);
+    const msgHash = applyPersonalSignPrefix(keccak_256(msg));
     const sigBytes = etc.hexToBytes(signature);
-
-    // Message Hash
-    const prefix = '\x19Ethereum Signed Message:\n';
-    // TextEncoder encodes to UTF-8.
-    const messageHash = keccak_256(
-        etc.concatBytes(new TextEncoder().encode(prefix + msgHash.length), msgHash)
-    );
-    return ethereumAddress(recoverPublicKey(sigBytes, messageHash, { prehash: false }));
+    return ethereumAddress(recoverPublicKey(sigBytes, msgHash, { prehash: false }));
 }

@@ -5,7 +5,7 @@
 import { promises as fs } from 'node:fs';
 import path from 'node:path';
 import { calculateFileHash, signManifest } from './build.js';
-import { TRANSFORM } from '@dappfence/core/constants';
+import { CONTENT_ACTION_TYPE, SIGNATURE_TYPE, TRANSFORM } from '@dappfence/core/constants';
 import { extractInlineHashesFromHtml } from './inline-scripts.js';
 import { assertValidMessages } from './messages.js';
 
@@ -122,15 +122,15 @@ export function buildNetlifyContentRules() {
     return [
         {
             condition: { resourceTypes: ['document'] },
-            action: { type: 'transform', transform: TRANSFORM.NETLIFY_CDP },
+            action: { type: CONTENT_ACTION_TYPE.TRANSFORM, transform: TRANSFORM.NETLIFY_CDP },
         },
         {
             condition: { urlFilter: CDP_SCRIPT_PATH },
-            action: { type: 'verify' },
+            action: { type: CONTENT_ACTION_TYPE.VERIFY },
         },
         {
             condition: { urlFilter: CDP_SCRIPT_PATH },
-            action: { type: 'rewrite' },
+            action: { type: CONTENT_ACTION_TYPE.REWRITE },
         },
     ];
 }
@@ -178,7 +178,7 @@ export async function resolveNetlifyCdpHashes(logger) {
 export const SCRIPT_ATTRS_DEFAULTS = {
     scriptSrc: '/dappfence.js',
     manifestUrl: '/integrity-manifest.json',
-    manifestSignatureType: 'noble-secp256k1-recovered-eth',
+    manifestSignatureType: SIGNATURE_TYPE.NOBLE_SECP256K1_RECOVERED_ETH,
 };
 
 export function buildScriptAttrs(opts = {}) {
@@ -288,6 +288,7 @@ export async function generateManifest({
     manifestPath,
     exclude,
     secretKey,
+    signatureType = SIGNATURE_TYPE.NOBLE_SECP256K1_RECOVERED_ETH,
     mode,
     pathRules,
     contentRules,
@@ -398,13 +399,8 @@ export async function generateManifest({
 
     let manifest;
     if (secretKey) {
-        try {
-            manifest = signManifest(payload, { secretKey });
-            logger.info('DappFence: manifest signed');
-        } catch (err) {
-            logger.error(`DappFence: signing failed — ${err.message}`);
-            manifest = { pay: payload };
-        }
+        manifest = signManifest(payload, { secretKey, signatureType });
+        logger.info('DappFence: manifest signed');
     } else {
         manifest = { pay: payload };
         logger.warn('DappFence: no signing keys provided, manifest is unsigned');
