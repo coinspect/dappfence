@@ -15,7 +15,7 @@ import { createTelemetryBatchesStore } from './telemetry-batches-store.js';
 import { createVerificationResultsStore } from './verification-results-store.js';
 
 export const NAME = 'AppSecurity';
-export const VERSION = 3;
+export const VERSION = 4;
 
 /**
  * @satisfies {import('./indexeddb.js').Schema}
@@ -49,6 +49,15 @@ export const HISTORICAL_SCHEMAS = {
         verificationResults: {},
     },
     3: {
+        manifests: {},
+        activeBlocks: {},
+        settings: {},
+        verificationResults: {
+            objectStore: 'verificationResults2',
+            primaryKeyPath: 'id',
+        },
+    },
+    4: {
         manifests: {},
         activeBlocks: {},
         settings: {},
