@@ -217,6 +217,34 @@ describe('createDatabase', () => {
             expect(idb._trace.transactions.at(-1).aborted).toBe(true);
         });
 
+        it('surfaces the original error and does not retry when abort() itself throws', async () => {
+            // abort() on a tx that already finished throws InvalidStateError.
+            // If that escaped, tx() would treat it as a closed connection and
+            // re-run the callback.
+            const idb = makeMockIDB();
+            const realTransaction = idb._db.transaction;
+            idb._db.transaction = (...args) => {
+                const tx = realTransaction(...args);
+                tx.abort = () => {
+                    const error = new Error('InvalidStateError: transaction has finished');
+                    error.name = 'InvalidStateError';
+                    throw error;
+                };
+                return tx;
+            };
+            const db = createDatabase(idb, TEST_CONFIG);
+            const failure = new Error('original failure');
+            let calls = 0;
+            await expect(
+                db.write(['settings'], async ({ settings }) => {
+                    calls++;
+                    await settings.put('v', 'k');
+                    throw failure;
+                })
+            ).rejects.toBe(failure);
+            expect(calls).toBe(1);
+        });
+
         it('does not retry the callback after aborting on a non-InvalidStateError', async () => {
             const idb = makeMockIDB();
             const db = createDatabase(idb, TEST_CONFIG);
