@@ -35,6 +35,10 @@ import { validateMessages } from '../../messages/index.js';
 
 const logger = createLogger();
 
+// Abort the manifest fetch if the server/network hangs. 10s is generous for
+// a small signed JSON and still bounds SW install time if the CDN is dead.
+const MANIFEST_FETCH_TIMEOUT_MS = 10_000;
+
 // Reads a build-time flag with a caller-supplied default. Not `isFeatureEnabled`
 // because it collapses "missing" and "explicitly false" — the tri-state needs both.
 const flagOrDefault = (name, defaultValue) => {
@@ -251,6 +255,9 @@ export const createManifestLoader = ({ swContext, appStore, config }) => {
         ...fields,
     });
 
+    // Concurrent calls race through addLatest in arrival order; IDB serializes
+    // the writes. Both are signature-verified before storing, so the race only
+    // picks which trusted manifest is current, never admits an untrusted one.
     const storeManifestFromResponse = async (response) => {
         try {
             const json = await response.json();
@@ -278,11 +285,15 @@ export const createManifestLoader = ({ swContext, appStore, config }) => {
         }
     };
 
-    const loadManifestFromUrl = async () => {
-        logger.log(`Loading manifest from ${manifestUrl} fileKey: ${manifestFileKey}`);
+    const loadManifestFromUrl = async (url) => {
+        logger.log(`Loading manifest from ${url} fileKey: ${manifestFileKey}`);
         try {
-            const response = await swContext.fetch(manifestUrl, {
+            const response = await swContext.fetch(url, {
                 cache: 'no-cache',
+                credentials: 'omit',
+                redirect: 'error',
+                referrerPolicy: 'no-referrer',
+                signal: AbortSignal.timeout(MANIFEST_FETCH_TIMEOUT_MS),
                 headers: { 'x-dappfence': 'manifest-load' },
             });
             if (response && response?.ok) {
@@ -310,7 +321,7 @@ export const createManifestLoader = ({ swContext, appStore, config }) => {
                 reason: 'CONFIG_ERROR',
             });
         }
-        return singleFlight(loadManifestFromUrl);
+        return singleFlight(async () => loadManifestFromUrl(manifestUrl));
     };
 
     const resolveLatest = async () => {
