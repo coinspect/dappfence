@@ -4,7 +4,10 @@ import * as os from 'node:os';
 import * as crypto from 'node:crypto';
 
 import * as fs from 'node:fs';
+
 const LIB_FAKE_TIME_PATH = 'libfaketimeMT.so.1'; // 'libfaketime.so.1' is not thread-safe; Chromium hangs during browser launch
+const BASE_PORT = parseInt(process.env.BASE_PORT || '3333', 10);
+
 function findLibFakeTime(searchDir: string): string | undefined {
     try {
         const entries = fs.readdirSync(searchDir, { withFileTypes: true });
@@ -123,10 +126,10 @@ export default defineConfig({
     /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
     use: {
         /* Base URL to use in actions like `await page.goto('')`. */
-        baseURL: 'http://localhost:3333',
+        baseURL: `http://localhost:${BASE_PORT}`,
         // This can be used to deal with external addresses like: http://code.jquery.com/jquery-3.7.1.min.js
         proxy: {
-            server: 'http://localhost:3333',
+            server: `http://localhost:${BASE_PORT}`,
         },
         /* Collect trace when retrying the failed test. See https://playwright.dev/docs/trace-viewer */
         trace: process.env.CI ? 'on-first-retry' : 'retain-on-failure', // Records trace for tests that fail
@@ -145,8 +148,8 @@ export default defineConfig({
         : [
               {
                   name: 'simple-app-server',
-                  command: 'npm run dev:http -- -p 3333',
-                  port: 3333, // we cannot use url because now our dev server return not-found for /
+                  command: `npm run dev:http -- -p ${BASE_PORT}`,
+                  port: BASE_PORT, // we cannot use url because now our dev server return not-found for /
                   reuseExistingServer: !process.env.CI,
               },
           ],
