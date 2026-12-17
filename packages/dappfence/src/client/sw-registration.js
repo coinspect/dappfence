@@ -193,7 +193,13 @@ async function registerCombinedSW(appSwUrl, config) {
         logger.log('Combined SW registered');
         return reg;
     } catch (e) {
-        logger.error('Failed to register combined SW:', e);
+        // DEBUG: serialize error details as a plain string because Playwright
+        // renders raw Error objects as `JSHandle@object`, losing name/message.
+        const detail =
+            e && typeof e === 'object'
+                ? `${e.name || 'Error'}: ${e.message || String(e)}`
+                : String(e);
+        logger.error('Failed to register combined SW:', detail, 'url=', combinedUrl, e);
         throw e;
     }
 }
@@ -328,7 +334,13 @@ export async function initializeClient(config) {
             const reg = await registerCombinedSW(appSwUrl, config);
             queuedAppSWResolve(reg);
         } catch (err) {
-            logger.log('Failed to process queued app SW:', err);
+            // DEBUG: serialize error details as a plain string because Playwright
+            // renders raw Error objects as `JSHandle@object`, losing name/message.
+            const detail =
+                err && typeof err === 'object'
+                    ? `${err.name || 'Error'}: ${err.message || String(err)}`
+                    : String(err);
+            logger.log('Failed to process queued app SW:', detail, 'appSwUrl=', appSwUrl, err);
             queuedAppSWResolve(null);
         }
         queuedAppSWArgs = null;

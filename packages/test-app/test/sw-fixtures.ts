@@ -12,36 +12,11 @@ import type {
 import { expect, test as base } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
-import * as os from 'node:os';
-import * as path from 'node:path';
 import {
-    createSwObserver,
-    hardReloadFirefoxPage,
+    createServiceWorkersTracker,
     type ObservedServiceWorker,
-    type SwObserver,
+    type ServiceWorkersTracker,
 } from './sw-detection';
-
-/**
- * Per-worker Unix socket path for Firefox Remote Debugging Protocol.
- * Firefox launched with `--start-debugger-server=<path>` listens here; the
- * swHelper's SwObserver connects to the same path. PID defends against
- * stale sockets from crashed previous runs.
- */
-export function firefoxRdpSocketPath(workerIndex: number): string {
-    return path.join(os.tmpdir(), `df-rdp-${process.pid}-${workerIndex}.sock`);
-}
-
-/**
- * Minimum Firefox prefs required for a non-local client (Node test runner)
- * to connect to the DevTools server over the unix socket. Tested against
- * Firefox 150. Shared with capability regression tests.
- */
-export const FIREFOX_RDP_PREFS: Record<string, boolean> = {
-    'devtools.debugger.remote-enabled': true,
-    'devtools.debugger.prompt-connection': false,
-    'devtools.chrome.enabled': true,
-    'devtools.serviceWorkers.testing.enabled': true,
-};
 
 declare global {
     interface Window {
@@ -127,18 +102,6 @@ export type SWHelper = {
      * so it works identically on both engines.
      */
     getServiceWorkers: () => ServiceWorkerWithClose[];
-    /**
-     * All SW console messages observed so far in this test, in arrival order.
-     * Returns a fresh copy; mutating it doesn't affect the live log. Snapshot
-     * before an action, snapshot after, slice the tail → the messages that
-     * action produced. Use for diff-based assertions and diagnostics.
-     */
-    getServiceWorkerMessages: () => Array<{
-        swUrl: string;
-        text: string;
-        type: string;
-        at: number;
-    }>;
     consoleLogRegistration(registration: ServiceWorkerRegistration): void;
     waitForServiceWorkerActivation: (onPage?: Page) => Promise<string>;
     waitForServiceWorkerMessage: (msg: string) => Promise<{ worker: Worker; msg: ConsoleMessage }>;
@@ -180,6 +143,17 @@ export async function showAdvancedMode(page: Page) {
 export async function removeSiteLock(page: Page) {
     await showAdvancedMode(page);
     await page.getByRole('button', { name: 'Remove Site Lock' }).click();
+}
+
+/**
+ * Emit a `[fixture]` lifecycle log line when FIXTURE_LIFECYCLE_DEBUG=1.
+ * Centralises the env-var check and prefix so callers don't repeat
+ * `if (process.env.FIXTURE_LIFECYCLE_DEBUG) { console.log(...) }` everywhere.
+ * No-op when the env var is unset — the function returns immediately.
+ */
+function debugLifecycleLog(message: string): void {
+    if (!process.env.FIXTURE_LIFECYCLE_DEBUG) return;
+    console.log(`[fixture] ${message}`);
 }
 
 function projectToAppName(projectName: string): string {
@@ -292,78 +266,38 @@ async function swHelper(
         context,
         browser,
         baseURL,
-        browserName,
     }: {
         request: APIRequestContext;
         context: BrowserContext;
         page: Page;
         browser: Browser;
         baseURL?: string;
-        browserName: 'chromium' | 'firefox' | 'webkit';
     },
     use: (arg0: SWHelper) => Promise<void>,
     testInfo: TestInfo
 ) {
-    const { fakeTimeFile, isValidFakeTimeLib } = browser;
+    const { fakeTimeFile, isValidFakeTimeLib, serviceWorkersTracker } = browser as Browser & {
+        fakeTimeFile?: string;
+        isValidFakeTimeLib?: boolean;
+        serviceWorkersTracker: ServiceWorkersTracker;
+    };
     const shortTestId = testInfo.testId.slice(-5);
-    const swList = [];
+    const swList: ServiceWorkerWithClose[] = [];
     const resolvers = [];
     const messageResolvers = [];
-    // Running log of every SW console message the observer delivers across
-    // all SWs in this test's context. Used by swHelper.getServiceWorkerMessages
-    // so tests can snapshot before/after an action and diff. Kept per-test
-    // (swHelper is test-scoped) so no cross-test bleed.
-    const swMessageLog: Array<{ swUrl: string; text: string; type: string; at: number }> = [];
 
     let consoleLogDebug = false;
     // Custom HTTP headers injected into all requests to control server-side versioning and test identification
     let testParametersCache: ServerTestParameters = {};
-    const urlToSw = new Map<string, ServiceWorkerWithClose>();
-    const swObserver: SwObserver = await createSwObserver({
-        context,
-        browserName: browserName as 'chromium' | 'firefox' | 'webkit',
-        firefoxRdpSocketPath:
-            browserName === 'firefox' ? firefoxRdpSocketPath(testInfo.workerIndex) : undefined,
-    });
-    swObserver.on('serviceworker', (observed: ObservedServiceWorker) => {
-        if (urlToSw.has(observed.url())) return;
-        const sw: ServiceWorkerWithClose = {
-            url: () => observed.url(),
-            closed: false,
-            waitUntilClosed: async (timeout = 30000) => {
-                if (sw.closed) return sw;
-                await observed.waitForClose(timeout);
-                sw.closed = true;
-                return sw;
-            },
-        };
-        urlToSw.set(observed.url(), sw);
-        swList.push(sw);
-        for (const r of resolvers) {
-            if (!r.done && swList.length >= r.desiredLength) {
-                r.done = true;
-                r.resolve([...swList]);
-            }
-        }
-        observed.on('close', () => {
-            sw.closed = true;
-        });
-        observed.on('console', (msg) => {
-            swMessageLog.push({
-                swUrl: observed.url(),
-                text: msg.text(),
-                type: msg.type(),
-                at: Date.now(),
-            });
+    const swObserver = serviceWorkersTracker.createObserverForTest(testInfo, context);
+    swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
+        s.on('console', (msg) => {
             for (const r of messageResolvers) {
                 if (!r.done && msg.text().includes(r.msg)) {
                     r.done = true;
-                    // Preserve the historical shape of waitForServiceWorkerMessage's
-                    // resolved value. Callers only use msg.text() in-tree (grep
-                    // confirmed) so these shims cover every known usage.
                     r.resolve({
                         worker: {
-                            url: () => observed.url(),
+                            url: () => s.url(),
                         } as unknown as Worker,
                         msg: {
                             text: () => msg.text(),
@@ -373,6 +307,26 @@ async function swHelper(
                 }
             }
         });
+        const swWithClose: ServiceWorkerWithClose = {
+            url: () => s.url(),
+            closed: false,
+            waitUntilClosed: async (timeout = 30000) => {
+                if (swWithClose.closed) return swWithClose;
+                await s.waitForClose(timeout);
+                swWithClose.closed = true;
+                return swWithClose;
+            },
+        };
+        s.on('close', () => {
+            swWithClose.closed = true;
+        });
+        swList.push(swWithClose);
+        for (const r of resolvers) {
+            if (!r.done && swList.length >= r.desiredLength) {
+                r.done = true;
+                r.resolve([...swList]);
+            }
+        }
     });
     const swHelper: SWHelper = {
         shortTestId,
@@ -416,45 +370,7 @@ async function swHelper(
                 registration.active ? registration.active.scriptURL : ' is null'
             );
         },
-        sendHardReload: async (onPage: Page = page) => {
-            // Cross-browser CACHE-BYPASS reload. NOT equivalent to the UI
-            // Ctrl-F5 / Shift-Refresh.
-            //
-            // Both branches bypass HTTP cache but NOT the Service Worker:
-            // the SW's fetch handler still runs for the top-level nav.
-            // Confirmed empirically by sw-hard-reload-verification-bypass
-            // (now removed) — a test that intercepted the nav body and
-            // observed the SW catching the tampering on both engines. The
-            // only way to get true SW bypass is Chromium's
-            // Network.setBypassServiceWorker (persistent toggle) or
-            // OS-level keystrokes on a headed browser. Neither is wired in.
-            //
-            //   - Chromium: CDP Page.reload({ ignoreCache: true }) — bypass
-            //     HTTP cache, keep SW.
-            //   - Firefox:  RDP windowGlobalTarget.reload({ options:
-            //     { force: true } }) — LOAD_FLAGS_BYPASS_CACHE |
-            //     LOAD_FLAGS_BYPASS_PROXY, keep SW. Extra `options` keys
-            //     (bypassServiceWorker, etc.) are silently dropped.
-            //
-            // The `after force reload (Ctrl-F5)` test.fixme in
-            // sw-force-reload.spec.ts:51 is the honest record of the SW
-            // bypass gap. Everything else in the suite uses this helper
-            // only for "trigger a reload with fresh bytes", which both
-            // branches deliver.
-            //
-            // Both engines' ack resolves on reload INITIATION. Callers
-            // that need completion should chain page.waitForLoadState.
-            if (browserName === 'firefox') {
-                await hardReloadFirefoxPage(
-                    firefoxRdpSocketPath(testInfo.workerIndex),
-                    onPage.url()
-                );
-                return;
-            }
-            const client = await onPage.context().newCDPSession(onPage);
-            await client.send('Page.reload', { ignoreCache: true });
-            await client.detach();
-        },
+        sendHardReload: (onPage: Page = page) => swObserver.sendHardReload(onPage),
         waitForServiceWorkers: async (desiredLength: number): Promise<ServiceWorkerWithClose[]> => {
             if (swList.length >= desiredLength) {
                 return Promise.resolve([...swList]);
@@ -464,7 +380,6 @@ async function swHelper(
             );
         },
         getServiceWorkers: () => [...swList],
-        getServiceWorkerMessages: () => swMessageLog.map((m) => ({ ...m })),
         waitForServiceWorkerMessage: async (
             msg: string
         ): Promise<{ worker: Worker; msg: ConsoleMessage }> => {
@@ -515,8 +430,8 @@ async function swHelper(
             }
 
             context.on('request', (r) => log('Request intercepted', ...formatRequestLogMessage(r)));
-            swObserver.on('serviceworker', (observed) => {
-                log(`SW detected: ${observed.url()}`);
+            swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
+                log(`SW detected: ${s.url()}`);
                 log(
                     'current service workers',
                     swObserver.serviceWorkers().map((sw) => sw.url())
@@ -543,8 +458,8 @@ async function swHelper(
             onPage.on('console', (msg: ConsoleMessage) => {
                 console.log(shortTestId, msg);
             });
-            swObserver.on('serviceworker', (observed) => {
-                observed.on('console', (msg) => {
+            swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
+                s.on('console', (msg) => {
                     console.log(shortTestId, `---> SW ${msg.type()}:`, msg.text());
                 });
             });
@@ -592,10 +507,9 @@ async function swHelper(
         },
         setServerTestParameters: async (testParameters?: ServerTestParameters) => {
             testParametersCache = { ...testParametersCache, ...testParameters };
-            const u = new URL(baseURL ?? 'http://localhost');
-            u.pathname = '/api/test-config';
+            const u = new URL('/api/test-config', baseURL);
             if (testParameters?.port) {
-                const basePort = parseInt(new URL(baseURL ?? 'http://localhost:3333').port) || 3333;
+                const basePort = parseInt(new URL(baseURL).port) || 3333;
                 const minPort = basePort + (testInfo.config.workers ?? 1);
                 if (testParameters.port <= minPort) {
                     throw new Error(
@@ -615,15 +529,14 @@ async function swHelper(
             });
         },
         clearServerTestParameters: async (port: number) => {
-            const basePort = parseInt(new URL(baseURL ?? 'http://localhost:3333').port) || 3333;
+            const basePort = parseInt(new URL(baseURL).port) || 3333;
             const minPort = basePort + (testInfo.config.workers ?? 1);
             if (port <= minPort) {
                 throw new Error(
                     `clearServerTestParameters: port ${port} must be > ${minPort} to avoid clobbering per-worker server state`
                 );
             }
-            const u = new URL(baseURL ?? 'http://localhost');
-            u.pathname = '/api/test-clear';
+            const u = new URL('/api/test-clear', baseURL);
             u.port = String(port);
             await request.delete(u.toString());
         },
@@ -677,9 +590,22 @@ async function swHelper(
     // Playwright disables the cache when we use context.route, see:https://github.com/microsoft/playwright/issues/7220
     // https://developer.chrome.com/docs/devtools/overrides: "Cache is disabled when Local overrides are enabled."
     await swHelper.setServerTestParameters();
+    debugLifecycleLog(
+        `swHelper ENTER  worker=${testInfo.workerIndex} test=${shortTestId} title="${testInfo.title.slice(0, 60)}"`
+    );
+
     await use(swHelper);
+
+    debugLifecycleLog(
+        `swHelper EXIT   worker=${testInfo.workerIndex} test=${shortTestId} title="${testInfo.title.slice(0, 60)}"`
+    );
     await request.delete('/api/test-clear');
-    await swObserver.stop();
+    // Tracker owns both unregister (Firefox RDP, pre-close) AND the context
+    // close itself. This ordering preempts Firefox's post-close SW respawn
+    // behavior. Chromium's impl just closes the context (no RDP coordination).
+    debugLifecycleLog(`swObserver.stop() BEGIN worker=${testInfo.workerIndex} test=${shortTestId}`);
+    await serviceWorkersTracker.destroyObserverForTest(testInfo, context);
+    debugLifecycleLog(`swObserver.stop() DONE  worker=${testInfo.workerIndex} test=${shortTestId}`);
 
     // Teardown logic, resolve all my promises just in case.
     for (const r of resolvers) {
@@ -726,54 +652,43 @@ export const test = base.extend<SWFixtures, { browser: Browser }>({
                 await writeAndSync(fakeTimeFile, '+0');
             }
 
-            // Firefox: enable Mozilla Remote Debugging Protocol on a per-worker Unix
-            // socket. sw-detection.ts's FirefoxSwObserver connects to this socket
-            // to observe SW lifecycle events and capture SW console.log output.
-            // Prefs are the minimum DevTools requires to accept a non-local client
-            // (browser.jar / devtools-startup.sys.mjs). Tested against Firefox 150.
-            const rdpArgs: string[] = [];
-            const rdpPrefs: Record<string, boolean> = {};
-            if (browserName === 'firefox') {
-                const sockPath = firefoxRdpSocketPath(workerInfo.workerIndex);
-                try {
-                    fs.rmSync(sockPath, { force: true });
-                } catch {
-                    /* no stale socket; fine */
-                }
-                rdpArgs.push(`--start-debugger-server=${sockPath}`);
-                Object.assign(rdpPrefs, FIREFOX_RDP_PREFS);
-            }
+            const serviceWorkersTracker = createServiceWorkersTracker({
+                browserName,
+                workerIndex: workerInfo.workerIndex,
+            });
 
-            // Forward launchOptions so `test.use({ launchOptions: { env, slowMo, ... } })`
-            // actually reaches the browser. Previously only `args` and `firefoxUserPrefs`
-            // (our RDP wiring) were passed, silently dropping env vars like LANG/LANGUAGE
-            // that Firefox relies on for UI locale — see sw-messages.spec.ts:70.
-            // `args` and `firefoxUserPrefs` merge rather than replace so RDP additions stick.
             const browser = await playwright[browserName].launch({
                 ...launchOptions,
-                args: [...(launchOptions?.args ?? []), ...rdpArgs],
+                args: [...(launchOptions?.args ?? []), ...serviceWorkersTracker.launchArgs],
                 firefoxUserPrefs: {
-                    ...(launchOptions?.firefoxUserPrefs as Record<string, unknown> | undefined),
-                    ...rdpPrefs,
+                    ...launchOptions.firefoxUserPrefs,
+                    ...serviceWorkersTracker.firefoxUserPrefs,
                 },
             });
+            debugLifecycleLog(
+                `BROWSER LAUNCH worker=${workerInfo.workerIndex} pid=${process.pid} browser=${browserName}`
+            );
+
+            await serviceWorkersTracker.start();
+
             await use(
                 Object.assign(browser, {
                     fakeTimeFile,
                     isValidFakeTimeLib,
+                    serviceWorkersTracker,
                 })
             );
+
+            debugLifecycleLog(`tracker.stop(10_000) worker=${workerInfo.workerIndex}`);
+
+            await serviceWorkersTracker.stop(10_000);
+
+            debugLifecycleLog(`BROWSER CLOSE  worker=${workerInfo.workerIndex} pid=${process.pid}`);
             await browser.close();
+            debugLifecycleLog(`BROWSER CLOSED worker=${workerInfo.workerIndex} pid=${process.pid}`);
 
             if (fakeTimeFile) {
                 fs.rmSync(fakeTimeFile, { force: true });
-            }
-            if (browserName === 'firefox') {
-                try {
-                    fs.rmSync(firefoxRdpSocketPath(workerInfo.workerIndex), { force: true });
-                } catch {
-                    /* fine */
-                }
             }
         },
         { scope: 'worker', timeout: 120_000 },

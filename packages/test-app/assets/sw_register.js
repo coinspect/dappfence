@@ -18,6 +18,7 @@ if ('serviceWorker' in navigator) {
     // Add some id to be able to track the SW registration
     const script = document.currentScript;
     const scriptUrl = 'sw_app.js' + (script.dataset.id ? `?data=${script.dataset.id}` : '');
+    log(`sw_register calling ${scriptUrl} register`);
     navigator.serviceWorker
         .register(scriptUrl, {
             updateViaCache: 'none',
