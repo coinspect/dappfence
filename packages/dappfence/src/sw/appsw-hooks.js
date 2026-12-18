@@ -95,7 +95,7 @@ const createHookService = (swScope = self) => {
         ];
         for (const eventType of eventTypes) {
             addEventListener(eventType, (event, callChildHandlers) => {
-                logger.log(`event type ${eventType} received:`, event);
+                logger.local.log(`event type ${eventType} received:`, event);
                 callChildHandlers(event);
             });
         }
