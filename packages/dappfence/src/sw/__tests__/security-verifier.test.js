@@ -371,3 +371,44 @@ describe('factory + security leaf — orchestration semantics', () => {
         expect(fetchAndStoreManifest).not.toHaveBeenCalled();
     });
 });
+
+describe('verifyResponse — fetch() of build files', () => {
+    const wasmManifest = (version, files) => ({
+        appVersion: version,
+        manifest: { files, contentRules: [], pathRules: [], mode: 'protected' },
+    });
+    const latestManifest = wasmManifest('v2', { '/app.wasm': [FILE_HASH] });
+    const fetchReq = (url) => ({ method: 'GET', mode: 'cors', destination: '', url });
+
+    it('verifies a same-origin fetch of a file in the manifest', async () => {
+        const { verify } = makeFactory({ latestManifest });
+        const result = await verify(fetchReq('https://example.com/app.wasm'), makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.MATCH);
+    });
+
+    it('blocks a fetched build file whose hash does not match', async () => {
+        calculateHash.mockResolvedValue('sha256-tampered');
+        const { verify } = makeFactory({ latestManifest });
+        const result = await verify(fetchReq('https://example.com/app.wasm'), makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
+        expect(result.reason).toBe('HASH_MISMATCH');
+    });
+
+    it('still skips fetches of files not in any manifest, and cross-origin fetches', async () => {
+        const { verify } = makeFactory({ latestManifest });
+        for (const url of ['https://example.com/api/prices', 'https://other.example/app.wasm']) {
+            const result = await verify(fetchReq(url), makeOkResponse());
+            expect(result.status).toBe(VERIFICATION_STATUS.SKIPPED);
+            expect(result.reason).toBe('NO_DESTINATION');
+        }
+    });
+
+    it('verifies a file only in a historic manifest when the client has no pinned one', async () => {
+        const { verify } = makeFactory({
+            latestManifest,
+            historicManifests: [wasmManifest('v1', { '/old.wasm': [FILE_HASH] })],
+        });
+        const result = await verify(fetchReq('https://example.com/old.wasm'), makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.MATCH);
+    });
+});

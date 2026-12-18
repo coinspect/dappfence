@@ -184,6 +184,7 @@ export const normalizeManifestData = (manifestData) => {
                 : flagOrDefault('csp_report_sample', false),
         reportUri: typeof rawCsp.reportUri === 'string' ? rawCsp.reportUri : null,
         reportOnly: rawCsp.reportOnly === true,
+        wasmUnsafeEval: rawCsp.wasmUnsafeEval === true,
         pages:
             rawCsp.pages && typeof rawCsp.pages === 'object' && !Array.isArray(rawCsp.pages)
                 ? rawCsp.pages

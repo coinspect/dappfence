@@ -133,7 +133,29 @@ export const createVerifier = (
             });
     };
 
-    const shouldSkipVerification = (req, response) => {
+    // fetch() and XHR have no destination. They are verified too when they request a file of
+    // the build, so a module the page compiles itself (e.g. WebAssembly) cannot be swapped.
+    // Historic manifests are only read when the client has no pinned one (an IndexedDB read).
+    const isBuildFileFetch = async (req, response, clientId, latestManifest) => {
+        if (
+            req.destination ||
+            req.method !== 'GET' ||
+            new URL(req.url, locationHref).origin !== locationOrigin
+        ) {
+            return false;
+        }
+        const inFiles = (info) =>
+            info?.manifest?.files?.[
+                resolveManifestKey(req, locationHref, info.manifest, response)
+            ] !== undefined;
+        const pinned = clientIdXManifest.get(clientId);
+        if (inFiles(pinned) || inFiles(latestManifest)) {
+            return true;
+        }
+        return !pinned && (await getManifestHistory()).some(inFiles);
+    };
+
+    const shouldSkipVerification = (req, response, isBuildFile) => {
         const { destination } = req;
         logger.log(
             `shouldSkipVerification ${req.url} ${req.method} destination=${destination} response.ok=${response?.ok} response.type=${response?.type} response.status=${response?.status}`
@@ -150,7 +172,7 @@ export const createVerifier = (
         if (req.method !== 'GET' && !isPostNavigation) {
             return skip('UNSUPPORTED_METHOD');
         }
-        if (!destination) {
+        if (!destination && !isBuildFile) {
             return skip('NO_DESTINATION');
         }
         if (response.type === 'error') {
@@ -295,7 +317,8 @@ export const createVerifier = (
             return result({ status: VERIFICATION_STATUS.SKIPPED, reason: 'ALLOW_RULE' });
         }
         const wrappedResponse = makeResponseWrapper(response);
-        const skipResult = shouldSkipVerification(req, wrappedResponse);
+        const isBuildFile = await isBuildFileFetch(req, response, clientId, latestManifest);
+        const skipResult = shouldSkipVerification(req, wrappedResponse, isBuildFile);
         if (skipResult?.status === VERIFICATION_STATUS.REDIRECT) {
             return result(dispatchRedirect(latestManifest?.manifest, fileKey));
         }
