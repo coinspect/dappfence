@@ -221,4 +221,90 @@ describe('resolveManifestKey', () => {
             ).toBe('/404.html');
         });
     });
+
+    describe('spa-fallback rule', () => {
+        const files = { '/index.html': 'h', '/about/index.html': 'h', '/app.js': 'h' };
+        const pathRules = [{ type: 'directory-index' }, { type: 'spa-fallback' }];
+        const ok = { ok: true, status: 200 };
+
+        it('maps a navigation to an unknown client-side route to /index.html', () => {
+            for (const route of ['/swap', '/token/56-0xabc', '/tx/56/0xdef', '/pool/1/2']) {
+                expect(resolveManifestKey(req(route), base, manifest(pathRules, files), ok)).toBe(
+                    '/index.html'
+                );
+            }
+        });
+
+        it('never applies to anything but page navigations', () => {
+            for (const destination of ['script', 'style', 'image', 'worker', 'iframe', '']) {
+                expect(
+                    resolveManifestKey(
+                        req('/assets/missing.js', destination),
+                        base,
+                        manifest(pathRules, files),
+                        ok
+                    )
+                ).toBe('/assets/missing.js');
+            }
+        });
+
+        it('does not apply without a response (allow-rule pre-check)', () => {
+            expect(resolveManifestKey(req('/swap'), base, manifest(pathRules, files))).toBe(
+                '/swap'
+            );
+        });
+
+        it('does not apply when the response is not ok', () => {
+            expect(
+                resolveManifestKey(req('/swap'), base, manifest(pathRules, files), {
+                    ok: false,
+                    status: 404,
+                })
+            ).toBe('/swap');
+        });
+
+        it('does not re-route known files or other successful rules', () => {
+            expect(resolveManifestKey(req('/about'), base, manifest(pathRules, files), ok)).toBe(
+                '/about/index.html'
+            );
+            expect(resolveManifestKey(req('/app.js'), base, manifest(pathRules, files), ok)).toBe(
+                '/app.js'
+            );
+            expect(resolveManifestKey(req('/'), base, manifest(pathRules, files), ok)).toBe(
+                '/index.html'
+            );
+        });
+
+        it('is last resort regardless of its position in pathRules', () => {
+            const rules = [{ type: 'spa-fallback' }, { type: 'directory-index' }];
+            expect(resolveManifestKey(req('/about'), base, manifest(rules, files), ok)).toBe(
+                '/about/index.html'
+            );
+        });
+
+        it('uses a custom fallback url', () => {
+            const rules = [{ type: 'spa-fallback', url: '/app.html' }];
+            expect(
+                resolveManifestKey(req('/swap'), base, manifest(rules, { '/app.html': 'h' }), ok)
+            ).toBe('/app.html');
+        });
+
+        it('does not apply when the fallback url is not a manifest file', () => {
+            const rules = [{ type: 'spa-fallback', url: '/missing-page.html' }];
+            expect(resolveManifestKey(req('/swap'), base, manifest(rules, files), ok)).toBe(
+                '/swap'
+            );
+        });
+
+        it('never applies cross-origin', () => {
+            expect(
+                resolveManifestKey(
+                    req('https://other.example/swap'),
+                    base,
+                    manifest(pathRules, files),
+                    ok
+                )
+            ).toBe('https://other.example/swap');
+        });
+    });
 });

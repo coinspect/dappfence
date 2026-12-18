@@ -108,6 +108,53 @@ function makeFactory({
     return { verify, verifyResponse, fetchAndStoreManifest, getManifestHistory };
 }
 
+// ── leaf: spa-fallback ────────────────────────────────────────────────────────
+
+describe('securityVerifyAgainstManifest — spa-fallback pathRule', () => {
+    const spaManifest = {
+        files: { '/index.html': [FILE_HASH] },
+        contentRules: [],
+        pathRules: [{ type: 'directory-index' }, { type: 'spa-fallback' }],
+    };
+    const okResponse = () => ({ ...makeLeafResponse(), ok: true, status: 200 });
+    const run = (req, manifest = spaManifest) =>
+        securityVerifyAgainstManifest(
+            req,
+            okResponse(),
+            { appVersion: 'v1', manifest },
+            LOCATION_HREF
+        );
+
+    it('a client-side route serving index.html verifies against it (MATCH)', async () => {
+        const result = await run(makeNav('/token/56-0xabc'));
+        expect(result.status).toBe(VERIFICATION_STATUS.MATCH);
+        expect(result.fileKey).toBe('/index.html');
+    });
+
+    it('a client-side route serving any other body is a HASH_MISMATCH', async () => {
+        calculateHash.mockResolvedValueOnce('sha256-tampered');
+        const result = await run(makeNav('/token/56-0xabc'));
+        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
+        expect(result.reason).toBe('HASH_MISMATCH');
+        expect(result.fileKey).toBe('/index.html');
+    });
+
+    it('an unknown script is still NOT_IN_MANIFEST even if it gets index.html', async () => {
+        const result = await run(makeSubResource('/assets/missing.js'));
+        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
+        expect(result.reason).toBe('NOT_IN_MANIFEST');
+    });
+
+    it('without the rule, a client-side route is NOT_IN_MANIFEST', async () => {
+        const result = await run(makeNav('/token/56-0xabc'), {
+            ...spaManifest,
+            pathRules: [{ type: 'directory-index' }],
+        });
+        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
+        expect(result.reason).toBe('NOT_IN_MANIFEST');
+    });
+});
+
 // ── leaf: action pipeline semantics ───────────────────────────────────────────
 
 describe('securityVerifyAgainstManifest — action pipeline', () => {

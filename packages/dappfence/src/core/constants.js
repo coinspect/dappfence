@@ -56,6 +56,7 @@ export const PATH_RULE_TYPE = Object.freeze({
     DIRECTORY_INDEX: 'directory-index',
     HTML_EXTENSION: 'html-extension',
     ERROR_PAGE: 'error-page',
+    SPA_FALLBACK: 'spa-fallback',
 });
 /** @typedef {typeof PATH_RULE_TYPE[keyof typeof PATH_RULE_TYPE]} PathRuleType */
 

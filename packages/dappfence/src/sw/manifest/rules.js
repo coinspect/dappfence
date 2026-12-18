@@ -78,9 +78,12 @@ const applyPathRule = (rule, pathname, files) => {
     return null;
 };
 
-// Predicate: rule participates in normal key resolution (not an error-page fallback rule).
+// Applied only when no other rule resolves a key.
+const FALLBACK_RULE_TYPES = [PATH_RULE_TYPE.ERROR_PAGE, PATH_RULE_TYPE.SPA_FALLBACK];
+
+// Predicate: rule participates in normal key resolution (not a fallback rule).
 const isApplicableRule = (pathname) => (r) =>
-    r.type !== PATH_RULE_TYPE.ERROR_PAGE &&
+    !FALLBACK_RULE_TYPES.includes(r.type) &&
     (!r.condition?.urlFilter || pathname.startsWith(r.condition.urlFilter));
 
 // Predicate: rule is an error-page fallback matching the response status and request
@@ -93,6 +96,12 @@ const isErrorPageRule = (pathname, destination, status) => (r) =>
     r.url &&
     matchesCondition(r.condition, pathname, destination);
 
+const DEFAULT_SPA_FALLBACK_URL = '/index.html';
+
+// Top-level navigations only (destination 'document'): never iframes or subresources.
+const isSpaFallbackRule = (destination) => (r) =>
+    r.type === PATH_RULE_TYPE.SPA_FALLBACK && destination === 'document';
+
 /**
  * Resolve a request URL to its canonical manifest key using pathRules.
  *
@@ -103,6 +112,8 @@ const isErrorPageRule = (pathname, destination, status) => (r) =>
  * A match/resolveAs rule always succeeds (terminal).
  * When `response` is supplied and non-OK, an `error-page` pathRule can map the
  * pathname to a status-specific URL (last-resort, regardless of rule position).
+ * When `response` is OK, a `spa-fallback` pathRule maps a top-level navigation to a
+ * pathname not in `files` to `/index.html` (or the rule's `url`), if that file is in `files`.
  * Falls back to pathname if no rule matches.
  *
  * When `response.url` is non-empty we key off the final URL after any
@@ -149,6 +160,13 @@ export const resolveManifestKey = (req, base, manifest = {}, response = null) =>
     if (response && !response.ok && files[pathname] === undefined) {
         const rule = pathRules.find(isErrorPageRule(pathname, req.destination, response.status));
         if (rule) return rule.url;
+    }
+
+    // Keyed as index.html, so the verifier compares the response with index.html's hash.
+    if (response?.ok && files[pathname] === undefined) {
+        const rule = pathRules.find(isSpaFallbackRule(req.destination));
+        const fallbackUrl = rule && (rule.url ?? DEFAULT_SPA_FALLBACK_URL);
+        if (fallbackUrl && files[fallbackUrl] !== undefined) return fallbackUrl;
     }
 
     return pathname;

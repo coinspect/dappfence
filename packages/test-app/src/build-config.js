@@ -98,6 +98,7 @@ const simpleAppPages = {
         manifest: 'integrity-manifest.json',
     },
     'no-not-found.html': { template: 'simple-app.html', manifest: 'no-not-found-manifest.json' },
+    'spa-fallback.html': { template: 'simple-app.html', manifest: 'spa-fallback-manifest.json' },
     'csp-report.html': {
         template: 'simple-app.html',
         manifest: 'csp-report-manifest.json',
@@ -165,6 +166,14 @@ const simpleAppBase = {
         'no-not-found-manifest.json': {
             ...defaultManifest,
             pathRules: [{ type: 'directory-index' }],
+        },
+        // sw-spa-fallback.spec.ts: unknown routes fall back to /spa-fallback.html, this manifest's page.
+        'spa-fallback-manifest.json': {
+            ...defaultManifest,
+            pathRules: [
+                { type: 'directory-index' },
+                { type: 'spa-fallback', url: '/spa-fallback.html' },
+            ],
         },
         'csp-report-manifest.json': {
             ...defaultManifest,
