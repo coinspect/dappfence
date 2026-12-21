@@ -142,9 +142,9 @@ describe('createSecurityPageResponse — DAPPFENCE_CONFIG view', () => {
         expect(cfg.activeBlocks[0].expectedHashes).toEqual(['sha256-a', 'sha256-b']);
     });
 
-    it('resolves view for FILE_UNTRUSTED / NOT_IN_MANIFEST without an expected label', async () => {
+    it('resolves view for NOT_LISTED without an expected label', async () => {
         const res = createSecurityPageResponse('tok', [
-            block({ reason: 'NOT_IN_MANIFEST', actualHash: 'sha256-xyz' }),
+            block({ status: 'NOT_LISTED', reason: undefined, actualHash: 'sha256-xyz' }),
         ]);
         const cfg = await extractConfig(res);
         expect(cfg.activeBlocks[0].view.title).toBe('File not listed in trusted manifest');

@@ -136,7 +136,7 @@ describe('securityVerifyAgainstManifest — action pipeline', () => {
         expect(result.expectedHashes).toEqual([FILE_HASH]);
     });
 
-    it('verify action returns FILE_UNTRUSTED+NOT_IN_MANIFEST when the fileKey is unknown', async () => {
+    it('verify action returns NOT_LISTED when the fileKey is unknown', async () => {
         const result = await run(
             {
                 files: { '/other.js': [FILE_HASH] },
@@ -145,8 +145,21 @@ describe('securityVerifyAgainstManifest — action pipeline', () => {
             },
             makeSubResource('/nowhere.js')
         );
-        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
-        expect(result.reason).toBe('NOT_IN_MANIFEST');
+        expect(result.status).toBe(VERIFICATION_STATUS.NOT_LISTED);
+    });
+
+    it('verify action does not compute body hash when the fileKey is unknown', async () => {
+        const response = makeLeafResponse();
+        await run(
+            {
+                files: { '/other.js': [FILE_HASH] },
+                contentRules: [],
+                pathRules: [{ type: 'directory-index' }],
+            },
+            makeSubResource('/nowhere.js'),
+            response
+        );
+        expect(response.calculateBodyHash).not.toHaveBeenCalled();
     });
 
     it('deny action returns DENIED_BY_RULE without hashing', async () => {
@@ -394,13 +407,20 @@ describe('verifyResponse — fetch() of build files', () => {
         expect(result.reason).toBe('HASH_MISMATCH');
     });
 
-    it('still skips fetches of files not in any manifest, and cross-origin fetches', async () => {
+    it('skips same-origin fetches of files not listed in any manifest with reason NOT_LISTED', async () => {
+        const { verify, fetchAndStoreManifest } = makeFactory({ latestManifest });
+        const result = await verify(fetchReq('https://example.com/api/prices'), makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.SKIPPED);
+        expect(result.reason).toBe('NOT_LISTED');
+        // Should not trigger a fresh manifest fetch when nothing claims the file.
+        expect(fetchAndStoreManifest).not.toHaveBeenCalled();
+    });
+
+    it('skips cross-origin destination-less fetches with reason NO_DESTINATION', async () => {
         const { verify } = makeFactory({ latestManifest });
-        for (const url of ['https://example.com/api/prices', 'https://other.example/app.wasm']) {
-            const result = await verify(fetchReq(url), makeOkResponse());
-            expect(result.status).toBe(VERIFICATION_STATUS.SKIPPED);
-            expect(result.reason).toBe('NO_DESTINATION');
-        }
+        const result = await verify(fetchReq('https://other.example/app.wasm'), makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.SKIPPED);
+        expect(result.reason).toBe('NO_DESTINATION');
     });
 
     it('verifies a file only in a historic manifest when the client has no pinned one', async () => {
@@ -410,5 +430,28 @@ describe('verifyResponse — fetch() of build files', () => {
         });
         const result = await verify(fetchReq('https://example.com/old.wasm'), makeOkResponse());
         expect(result.status).toBe(VERIFICATION_STATUS.MATCH);
+    });
+
+    it('bootstrap (no stored manifests) still fires fetchAndStoreManifest for unlisted files', async () => {
+        const { verify, fetchAndStoreManifest } = makeFactory({
+            latestManifest: undefined,
+            fetchResult: wasmManifest('v-fresh', {}),
+        });
+        await verify(fetchReq('https://example.com/api/prices'), makeOkResponse());
+        expect(fetchAndStoreManifest).toHaveBeenCalled();
+    });
+
+    it('does not short-circuit non-GET destination-less requests', async () => {
+        const { verify, fetchAndStoreManifest } = makeFactory({ latestManifest });
+        const postReq = {
+            method: 'POST',
+            mode: 'cors',
+            destination: '',
+            url: 'https://example.com/api/prices',
+        };
+        const result = await verify(postReq, makeOkResponse());
+        expect(result.status).toBe(VERIFICATION_STATUS.SKIPPED);
+        expect(result.reason).toBe('UNSUPPORTED_METHOD');
+        expect(fetchAndStoreManifest).not.toHaveBeenCalled();
     });
 });

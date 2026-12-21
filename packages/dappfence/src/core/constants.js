@@ -124,6 +124,7 @@ export const VERIFICATION_STATUS = Object.freeze({
     REDIRECT: verdict('REDIRECT', false),
     CSP_PROTECTED: verdict('CSP_PROTECTED', false),
     FILE_UNTRUSTED: verdict('FILE_UNTRUSTED', true),
+    NOT_LISTED: verdict('NOT_LISTED', true),
     DENIED_BY_RULE: verdict('DENIED_BY_RULE', true),
     ERROR: verdict('ERROR', true),
     MANIFEST_UNTRUSTED: verdict('MANIFEST_UNTRUSTED', true),
@@ -152,7 +153,6 @@ export const VERIFICATION_STATUS = Object.freeze({
 
 /**
  * @typedef {'HASH_MISMATCH'
- *         | 'NOT_IN_MANIFEST'
  *         | 'REDIRECT_NOT_DECLARED'
  *         } FileUntrustedReason
  */
@@ -172,6 +172,7 @@ export const VERIFICATION_STATUS = Object.freeze({
 /**
  * @typedef {'UNSUPPORTED_METHOD'
  *         | 'NO_DESTINATION'
+ *         | 'NOT_LISTED'
  *         | 'NETWORK_ERROR'
  *         | 'NON_EXECUTABLE_OPAQUE'
  *         | 'NON_EXECUTABLE_BAD_STATUS'

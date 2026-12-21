@@ -32,7 +32,7 @@ describe('generateBlockId', () => {
         const id1 = await generateBlockId(BLOCK_DATA);
         const id2 = await generateBlockId({
             ...BLOCK_DATA,
-            reason: 'NOT_IN_MANIFEST',
+            reason: 'REDIRECT_NOT_DECLARED',
         });
         expect(id1).not.toBe(id2);
     });

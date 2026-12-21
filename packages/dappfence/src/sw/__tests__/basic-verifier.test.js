@@ -82,15 +82,14 @@ describe('basicVerifyAgainstManifest', () => {
         expect(result.expectedHashes).toEqual([FILE_HASH]);
     });
 
-    it('returns FILE_UNTRUSTED+NOT_IN_MANIFEST when the fileKey is unknown', async () => {
+    it('returns NOT_LISTED when the fileKey is unknown', async () => {
         const result = await basicVerifyAgainstManifest(
             makeReq('/unknown.js'),
             makeResponse(),
             MANIFEST_INFO,
             LOCATION_HREF
         );
-        expect(result.status).toBe(VERIFICATION_STATUS.FILE_UNTRUSTED);
-        expect(result.reason).toBe('NOT_IN_MANIFEST');
+        expect(result.status).toBe(VERIFICATION_STATUS.NOT_LISTED);
         expect(result.actualHash).toBe(FILE_HASH);
     });
 
