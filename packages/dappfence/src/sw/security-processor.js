@@ -48,6 +48,11 @@ const STATUS_LOG = {
         ...(d.expectedHashes ? [`Expected: ${d.expectedHashes.join(', ')}`] : []),
         ...(d.actualHash ? [`Actual: ${d.actualHash}`] : []),
     ],
+    NOT_LISTED: (d) => [
+        `SECURITY ALERT: File is not listed in manifest!`,
+        `File: ${d.fileKey ?? d.url}`,
+        ...(d.actualHash ? [`Actual: ${d.actualHash}`] : []),
+    ],
     DENIED_BY_RULE: (d) => [`SECURITY ALERT: File denied by security rule!`, `File: ${d.fileKey}`],
     ERROR: (d) => [
         `SECURITY ALERT: Verification error (${d.reason ?? 'UNSPECIFIED'})!`,

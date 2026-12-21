@@ -162,12 +162,11 @@ describe('processSecurityEvent', () => {
         expect(blocks).toHaveLength(0);
     });
 
-    it('handles FILE_UNTRUSTED+NOT_IN_MANIFEST violation', async () => {
+    it('handles NOT_LISTED violation', async () => {
         const { securityProcessor } = createProcessor();
         const mustBlock = await securityProcessor.processSecurityEvent({
             ...mismatchDetails,
-            status: VERIFICATION_STATUS.FILE_UNTRUSTED,
-            reason: 'NOT_IN_MANIFEST',
+            status: VERIFICATION_STATUS.NOT_LISTED,
         });
         expect(mustBlock).toBe(true);
     });

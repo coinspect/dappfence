@@ -65,9 +65,10 @@
     "block.ERROR.fallback": "Verification error ({reason})",
 
     "block.FILE_UNTRUSTED.HASH_MISMATCH": "File content tampered",
-    "block.FILE_UNTRUSTED.NOT_IN_MANIFEST": "File not listed in trusted manifest",
     "block.FILE_UNTRUSTED.REDIRECT_NOT_DECLARED": "Redirect source not declared in trusted manifest",
     "block.FILE_UNTRUSTED.fallback": "File untrusted ({reason})",
+
+    "block.NOT_LISTED": "File not listed in trusted manifest",
 
     "block.DENIED_BY_RULE": "File blocked by security rule",
     "block.default": "Security violation ({status})"

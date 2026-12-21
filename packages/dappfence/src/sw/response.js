@@ -75,11 +75,13 @@ const ERROR_VIEWS = {
 /** @type {Record<import('../core/constants.js').FileUntrustedReason, BlockViewKeys>} */
 const FILE_UNTRUSTED_VIEWS = {
     HASH_MISMATCH: { ...reasonView('FILE_UNTRUSTED', 'HASH_MISMATCH'), ...HASH_LABELS },
-    NOT_IN_MANIFEST: {
-        ...reasonView('FILE_UNTRUSTED', 'NOT_IN_MANIFEST'),
-        actualLabel: 'block.label.actualHash',
-    },
     REDIRECT_NOT_DECLARED: reasonView('FILE_UNTRUSTED', 'REDIRECT_NOT_DECLARED'),
+};
+
+/** @type {BlockViewKeys} */
+const NOT_LISTED_VIEW = {
+    title: 'block.NOT_LISTED',
+    actualLabel: 'block.label.actualHash',
 };
 
 const fallbackView = (status, b) => ({
@@ -99,6 +101,7 @@ const fallbackView = (status, b) => ({
  */
 const BLOCK_VIEW = {
     FILE_UNTRUSTED: (b) => FILE_UNTRUSTED_VIEWS[b.reason] ?? fallbackView('FILE_UNTRUSTED', b),
+    NOT_LISTED: () => NOT_LISTED_VIEW,
     DENIED_BY_RULE: () => ({ title: 'block.DENIED_BY_RULE' }),
     ERROR: (b) => ERROR_VIEWS[b.reason] ?? fallbackView('ERROR', b),
     MANIFEST_UNTRUSTED: (b) =>

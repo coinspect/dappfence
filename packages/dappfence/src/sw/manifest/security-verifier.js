@@ -38,7 +38,11 @@ const logger = createLogger();
 // "this manifest is broken" — escalate to a newer or historic version.
 // Any other outcome is a real policy decision that must not be bypassed.
 // null means tryManifest skipped the manifest entirely; keep escalating.
-const ESCALATE_STATUSES = new Set([VERIFICATION_STATUS.FILE_UNTRUSTED, VERIFICATION_STATUS.ERROR]);
+const ESCALATE_STATUSES = new Set([
+    VERIFICATION_STATUS.NOT_LISTED,
+    VERIFICATION_STATUS.FILE_UNTRUSTED,
+    VERIFICATION_STATUS.ERROR,
+]);
 const manifestDecidedAbout = (result) => result !== null && !ESCALATE_STATUSES.has(result.status);
 
 // 300 Multiple Choices, 304 Not Modified, 305 Use Proxy, 306 unused are 3xx
@@ -65,19 +69,23 @@ const ACTION_HANDLERS = {
         return { status: VERIFICATION_STATUS.CSP_PROTECTED };
     },
     [CONTENT_ACTION_TYPE.VERIFY]: async (fileKey, response, manifestInfo) => {
+        const { appVersion, manifest } = manifestInfo;
+        const expectedHashes = manifest.files[fileKey] ?? [];
+        if (expectedHashes.length === 0) {
+            logger.log(`Using manifest ${appVersion} for ${fileKey} not listed`);
+            return {
+                status: VERIFICATION_STATUS.NOT_LISTED,
+                keepTryingActions: true,
+            };
+        }
         const hash = await response.calculateBodyHash();
         if (hash.status) {
             return hash;
         }
         const actualHash = hash.value;
-        const { appVersion, manifest } = manifestInfo;
-        const expectedHashes = manifest.files[fileKey] ?? [];
         logger.log(
             `Using manifest ${appVersion} for ${fileKey} hash ${actualHash} expected: ${expectedHashes.join(', ')}`
         );
-        if (expectedHashes.length === 0) {
-            return null;
-        }
         if (expectedHashes.includes(actualHash)) {
             return { status: VERIFICATION_STATUS.MATCH, expectedHashes, actualHash };
         }
@@ -133,29 +141,7 @@ export const createVerifier = (
             });
     };
 
-    // fetch() and XHR have no destination. They are verified too when they request a file of
-    // the build, so a module the page compiles itself (e.g. WebAssembly) cannot be swapped.
-    // Historic manifests are only read when the client has no pinned one (an IndexedDB read).
-    const isBuildFileFetch = async (req, response, clientId, latestManifest) => {
-        if (
-            req.destination ||
-            req.method !== 'GET' ||
-            new URL(req.url, locationHref).origin !== locationOrigin
-        ) {
-            return false;
-        }
-        const inFiles = (info) =>
-            info?.manifest?.files?.[
-                resolveManifestKey(req, locationHref, info.manifest, response)
-            ] !== undefined;
-        const pinned = clientIdXManifest.get(clientId);
-        if (inFiles(pinned) || inFiles(latestManifest)) {
-            return true;
-        }
-        return !pinned && (await getManifestHistory()).some(inFiles);
-    };
-
-    const shouldSkipVerification = (req, response, isBuildFile) => {
+    const shouldSkipVerification = (req, response) => {
         const { destination } = req;
         logger.log(
             `shouldSkipVerification ${req.url} ${req.method} destination=${destination} response.ok=${response?.ok} response.type=${response?.type} response.status=${response?.status}`
@@ -172,7 +158,11 @@ export const createVerifier = (
         if (req.method !== 'GET' && !isPostNavigation) {
             return skip('UNSUPPORTED_METHOD');
         }
-        if (!destination && !isBuildFile) {
+        if (!destination) {
+            // Destination-less same-origin GETs (fetch/XHR of a build file, e.g. `.wasm`)
+            if (new URL(req.url, locationHref).origin === locationOrigin) {
+                return null;
+            }
             return skip('NO_DESTINATION');
         }
         if (response.type === 'error') {
@@ -249,6 +239,20 @@ export const createVerifier = (
             }
             historicResults.push(result);
         }
+        // Dest-less same-origin GETs (wasm/fetch/XHR): skip without firing a
+        // manifest fetch when every consulted manifest said NOT_LISTED. Nulls
+        // = no manifest to consult; length > 0 keeps bootstrap falling through.
+        const tried = [pinnedResult, latestResult, ...historicResults].filter((r) => r !== null);
+        if (
+            req.method === 'GET' &&
+            !req.destination &&
+            new URL(req.url, locationHref).origin === locationOrigin &&
+            tried.length > 0 &&
+            tried.every((r) => r.status === VERIFICATION_STATUS.NOT_LISTED)
+        ) {
+            logger.log(`⏭️ Skipping not listed ${req.url}`);
+            return { status: VERIFICATION_STATUS.SKIPPED, reason: 'NOT_LISTED' };
+        }
 
         const fetched = await fetchAndStoreManifest();
         if (fetched.status.isViolation) {
@@ -317,8 +321,7 @@ export const createVerifier = (
             return result({ status: VERIFICATION_STATUS.SKIPPED, reason: 'ALLOW_RULE' });
         }
         const wrappedResponse = makeResponseWrapper(response);
-        const isBuildFile = await isBuildFileFetch(req, response, clientId, latestManifest);
-        const skipResult = shouldSkipVerification(req, wrappedResponse, isBuildFile);
+        const skipResult = shouldSkipVerification(req, wrappedResponse);
         if (skipResult?.status === VERIFICATION_STATUS.REDIRECT) {
             return result(dispatchRedirect(latestManifest?.manifest, fileKey));
         }
@@ -438,8 +441,7 @@ export const basicVerifyAgainstManifest = async (req, response, manifestInfo, lo
     );
     if (expectedHashes.length === 0) {
         return {
-            status: VERIFICATION_STATUS.FILE_UNTRUSTED,
-            reason: 'NOT_IN_MANIFEST',
+            status: VERIFICATION_STATUS.NOT_LISTED,
             fileKey,
             actualHash,
         };
@@ -484,7 +486,7 @@ export const securityVerifyAgainstManifest = async (req, response, manifestInfo,
     // tsc would infer lastResult.status as the FILE_UNTRUSTED literal and flag
     // the SKIPPED comparison below as unreachable.
     /** @type {{ status: import('../../core/constants.js').VerificationStatus, reason?: string, keepTryingActions?: boolean, expectedHashes?: string[], actualHash?: string }} */
-    let lastResult = { status: VERIFICATION_STATUS.FILE_UNTRUSTED, reason: 'NOT_IN_MANIFEST' };
+    let lastResult = { status: VERIFICATION_STATUS.NOT_LISTED };
     for (const action of actionsToWalk) {
         logger.log(
             `[securityVerifyAgainstManifest] fileKey=${fileKey} action.type=${action.type}${action.transform ? ` transform=${action.transform}` : ''}`
@@ -496,6 +498,7 @@ export const securityVerifyAgainstManifest = async (req, response, manifestInfo,
         }
         const r = await handler(fileKey, response, manifestInfo, action);
         if (r === null) {
+            logger.warn(`Invalid result from handler for action ${action.type}`);
             continue;
         }
         lastResult = r;
