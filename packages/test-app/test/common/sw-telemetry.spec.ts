@@ -416,6 +416,115 @@ test.describe('telemetry pipeline', () => {
         expect(logPosts[0].logs.length).toBeGreaterThan(0);
         expect(logPosts.every((p) => p.statusCode === 200)).toBe(true);
     });
+
+    test('logs over the 64 KiB keepalive quota still ship after an outage', async ({
+        page,
+        swHelper,
+    }) => {
+        // Known bug: log-stream.js POSTs the whole backlog in one keepalive
+        // request, which the browser rejects once it exceeds 64 KiB. Remove
+        // this line when the logs payload is chunked to fit the quota.
+        test.fail(true, 'logs backlog over 64 KiB is never sent (keepalive quota)');
+
+        // Browsers reject a keepalive fetch whose body exceeds 64 KiB with a
+        // TypeError, before anything reaches the network. The logs stream keeps
+        // every unsent entry and POSTs them all in one keepalive request, so
+        // once the backlog passes 64 KiB no attempt can ever succeed.
+        test.setTimeout(150_000);
+        const KEEPALIVE_QUOTA_BYTES = 64 * 1024;
+        const MARKER = 'keepalive-quota-probe';
+        const REQUESTS = 200;
+        const markerIndex = new RegExp(`${MARKER}-(\\d+)`);
+
+        // 1. Fail the logs endpoint so the stream accumulates its backlog.
+        await swHelper.setServerTestParameters({
+            saveResponses: true,
+            intercept: [{ pattern: '/capture/logs', formula: 'unchanged', statusCode: 500 }],
+        });
+
+        // 2. Each same-origin fetch() makes the SW log its full URL through
+        //    logger.log (buffered). A ~900-char query makes each entry ~1 KB, so
+        //    the backlog is ~200 KB. NOTE: relies on URLs reaching the logs
+        //    buffer; revisit when URL logging is moved to logger.local.
+        await page.evaluate(
+            async ({ marker, count }) => {
+                const pad = 'x'.repeat(900);
+                await Promise.allSettled(
+                    Array.from({ length: count }, (_, i) => fetch(`/${marker}-${i}?${pad}`))
+                );
+            },
+            { marker: MARKER, count: REQUESTS }
+        );
+
+        // Sanity: the SW really produced more than the quota in marker log lines.
+        await expect
+            .poll(
+                () =>
+                    swConsole
+                        .filter((m) => m.text.includes(MARKER))
+                        .reduce((sum, m) => sum + m.text.length, 0),
+                { timeout: 10_000 }
+            )
+            .toBeGreaterThan(KEEPALIVE_QUOTA_BYTES);
+
+        // Wait for at least one failed logs attempt (500, or the keepalive TypeError).
+        await expect
+            .poll(
+                () => swConsole.some((m) => /\[logs\] POST (failed status=|threw:)/.test(m.text)),
+                { timeout: 15_000 }
+            )
+            .toBe(true);
+
+        // 3. Recover the endpoint.
+        await swHelper.setServerTestParameters({ intercept: [] });
+
+        // 4. Keep the SW busy (each fetch schedules a send) and wait for every
+        //    marker entry to arrive. 90s covers the 60s backoff cap plus jitter.
+        const lastPostErrors = () =>
+            swConsole
+                .filter((m) => /\[logs\] POST (failed status=|threw:)/.test(m.text))
+                .slice(-3)
+                .map((m) => m.text.split('\n')[0])
+                .join('\n');
+        try {
+            await expect
+                .poll(
+                    async () => {
+                        await page.evaluate(() =>
+                            fetch('/telemetry.html', { cache: 'no-store' }).then(
+                                () => {},
+                                () => {}
+                            )
+                        );
+                        const shipped = new Set();
+                        for (const post of await listCapturesAt(swHelper, '/capture/logs')) {
+                            if (post.statusCode !== 200) continue;
+                            for (const { message } of post.logs) {
+                                const match = markerIndex.exec(message);
+                                if (match) shipped.add(match[1]);
+                            }
+                        }
+                        return shipped.size;
+                    },
+                    { timeout: 90_000, intervals: [2_000] }
+                )
+                .toBe(REQUESTS);
+        } catch (error) {
+            (error as Error).message +=
+                `\nLast logs POST errors in the SW console:\n${lastPostErrors()}`;
+            throw error;
+        }
+
+        // Every logs POST that reached the server fits the keepalive quota.
+        const logBodies = (await swHelper.getServerResponses()).filter(
+            (e) => e.result === 'capture' && e.requestPath === '/capture/logs' && e.body
+        );
+        for (const { body } of logBodies) {
+            expect(new TextEncoder().encode(body ?? '').length).toBeLessThanOrEqual(
+                KEEPALIVE_QUOTA_BYTES
+            );
+        }
+    });
 });
 
 test.describe('telemetry pipeline (REPORTING mode)', () => {
