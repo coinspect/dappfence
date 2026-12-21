@@ -121,10 +121,25 @@ export function makeMockIDB({ hooks = {}, existing = null } = {}) {
                 throw error;
             }
         }
-        trace.transactions.push({ storeNames: [...storeNames], mode, options });
+        // `committed` / `aborted` let tests assert how the wrapper ends a tx.
+        // The mock applies writes immediately and never rolls back, so tests
+        // check that abort() was called instead of checking the stored data.
+        const entry = {
+            storeNames: [...storeNames],
+            mode,
+            options,
+            committed: false,
+            aborted: false,
+        };
+        trace.transactions.push(entry);
         const tx = {
             objectStore: (name) => makeObjectStore(name),
-            commit: () => {},
+            commit: () => {
+                entry.committed = true;
+            },
+            abort: () => {
+                entry.aborted = true;
+            },
             mode,
         };
         Object.defineProperty(tx, 'oncomplete', {

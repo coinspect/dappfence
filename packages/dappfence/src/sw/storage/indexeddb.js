@@ -187,7 +187,21 @@ export function createDatabase(idb, { name, version, schema }) {
                 },
             };
         }
-        const ret = await fn(scope);
+        let ret;
+        try {
+            ret = await fn(scope);
+        } catch (err) {
+            // Roll back writes the callback already issued. Without this the
+            // browser auto-commits them once no requests are pending.
+            try {
+                transaction.abort();
+            } catch {
+                // The tx already finished (e.g. auto-committed after a non-IDB
+                // await); abort() throws InvalidStateError. Ignore it so the
+                // original error surfaces and tx() does not retry fn.
+            }
+            throw err;
+        }
         transaction.commit();
         await new Promise((resolve, reject) => {
             transaction.onerror = () => reject(transaction.error);

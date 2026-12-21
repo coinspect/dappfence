@@ -174,4 +174,89 @@ describe('createDatabase', () => {
             ).rejects.toThrow('put failed');
         });
     });
+
+    describe('atomicity', () => {
+        // Real IndexedDB auto-commits any transaction that runs out of pending
+        // requests. If the callback throws after issuing writes and the wrapper
+        // neither commits nor aborts, those writes are kept: a half-applied tx.
+        // The wrapper must abort() so the browser rolls them back.
+
+        it('commits and does not abort when the callback succeeds', async () => {
+            const idb = makeMockIDB();
+            const db = createDatabase(idb, TEST_CONFIG);
+            await db.write(['settings'], ({ settings }) => settings.put('v', 'k'));
+            const tx = idb._trace.transactions.at(-1);
+            expect(tx.committed).toBe(true);
+            expect(tx.aborted).toBe(false);
+        });
+
+        it('aborts, does not commit, and rethrows when the callback throws after a write', async () => {
+            const idb = makeMockIDB();
+            const db = createDatabase(idb, TEST_CONFIG);
+            const failure = new Error('callback failed mid-tx');
+            await expect(
+                db.write(['manifests', 'settings'], async ({ manifests, settings }) => {
+                    await manifests.put('batch-row', 'b1');
+                    await settings.put('stamp-1', 'v1');
+                    throw failure;
+                })
+            ).rejects.toBe(failure);
+            const tx = idb._trace.transactions.at(-1);
+            expect(tx.aborted).toBe(true);
+            expect(tx.committed).toBe(false);
+        });
+
+        it('aborts when the callback throws synchronously before any request', async () => {
+            const idb = makeMockIDB();
+            const db = createDatabase(idb, TEST_CONFIG);
+            await expect(
+                db.write(['settings'], () => {
+                    throw new Error('sync failure');
+                })
+            ).rejects.toThrow('sync failure');
+            expect(idb._trace.transactions.at(-1).aborted).toBe(true);
+        });
+
+        it('surfaces the original error and does not retry when abort() itself throws', async () => {
+            // abort() on a tx that already finished throws InvalidStateError.
+            // If that escaped, tx() would treat it as a closed connection and
+            // re-run the callback.
+            const idb = makeMockIDB();
+            const realTransaction = idb._db.transaction;
+            idb._db.transaction = (...args) => {
+                const tx = realTransaction(...args);
+                tx.abort = () => {
+                    const error = new Error('InvalidStateError: transaction has finished');
+                    error.name = 'InvalidStateError';
+                    throw error;
+                };
+                return tx;
+            };
+            const db = createDatabase(idb, TEST_CONFIG);
+            const failure = new Error('original failure');
+            let calls = 0;
+            await expect(
+                db.write(['settings'], async ({ settings }) => {
+                    calls++;
+                    await settings.put('v', 'k');
+                    throw failure;
+                })
+            ).rejects.toBe(failure);
+            expect(calls).toBe(1);
+        });
+
+        it('does not retry the callback after aborting on a non-InvalidStateError', async () => {
+            const idb = makeMockIDB();
+            const db = createDatabase(idb, TEST_CONFIG);
+            let calls = 0;
+            await expect(
+                db.write(['settings'], async ({ settings }) => {
+                    calls++;
+                    await settings.put('v', 'k');
+                    throw new Error('boom');
+                })
+            ).rejects.toThrow('boom');
+            expect(calls).toBe(1);
+        });
+    });
 });
