@@ -25,7 +25,7 @@ function debugLog(...args: unknown[]): void {
     if (!process.env.FIREFOX_RDP_DEBUG) return;
     console.log(
         `[DEBUG][sw-detection pid=${process.pid} t=${performance.now().toFixed(1)}]`,
-        ...args
+        ...args,
     );
 }
 
@@ -47,6 +47,9 @@ export interface SwConsoleMessage {
     text(): string;
 
     type(): string;
+
+    // Firefox only
+    rdpPacket?: RdpPacket | undefined;
 }
 
 export interface ObservedServiceWorker {
@@ -97,6 +100,8 @@ export interface SwObserver {
     sendHardReload(page: Page): Promise<void>;
 
     serviceWorkers(): ObservedServiceWorker[];
+
+    getAllServiceWorkers(): ObservedServiceWorker[];
 }
 
 /** SW lifecycle rank. Transitions must monotonically increase (lower value
@@ -148,13 +153,12 @@ interface SwRegistrationSlot {
 
 class ObservedSw implements ObservedServiceWorker {
     public state: SwState = SwState.Unknown;
-    private _consoleListeners: ((msg: SwConsoleMessage) => void)[] = [];
+    protected _pendingConsole: SwConsoleMessage[] = [];
+    protected _consoleListeners: ((msg: SwConsoleMessage) => void)[] = [];
     private _closeListeners: (() => void)[] = [];
-    // Buffer messages received before any consumer subscribes via on('console').
-    // Flushed to the first subscriber.
-    private _pendingConsole: SwConsoleMessage[] = [];
 
-    constructor(protected _url: string) {}
+    constructor(protected _url: string) {
+    }
 
     url(): string {
         return this._url;
@@ -168,7 +172,7 @@ class ObservedSw implements ObservedServiceWorker {
     on(event: 'close', listener: () => void): void;
     on(
         event: 'console' | 'close',
-        listener: ((msg: SwConsoleMessage) => void) | (() => void)
+        listener: ((msg: SwConsoleMessage) => void) | (() => void),
     ): void {
         if (event === 'console') {
             const cb = listener as (msg: SwConsoleMessage) => void;
@@ -208,11 +212,11 @@ class ObservedSw implements ObservedServiceWorker {
                     reject(
                         new Error(
                             `ObservedServiceWorker.waitForClose timeout: ` +
-                                `state=${this.state} ` +
-                                `url=${this._url}`
-                        )
+                            `state=${this.state} ` +
+                            `url=${this._url}`,
+                        ),
                     ),
-                timeoutMs
+                timeoutMs,
             );
             this._closeListeners.push(() => {
                 clearTimeout(t);
@@ -226,16 +230,23 @@ class ObservedSw implements ObservedServiceWorker {
  * test-ownership fields (claimedBy, scope) directly as fields — no nested
  * context object. uuid is required at construction so it's never null. */
 class FirefoxObservedSw extends ObservedSw {
+    protected _consoleStarted = false;
     public actor: string | null = null;
     public consoleActor: string | null = null;
     public cancel: (() => void) | null = null;
+    // Firefox fires target-available-form per lifecycle phase (evaluating →
+    // installing → waiting → active) for the same uuid. Attach only once —
+    // otherwise `getCachedMessages` is called multiple times and delivers the
+    // early install-tick messages (`Security SW installing`, `skipping
+    // waiting for activation`) more than once.
+    public consoleAttachStarted = false;
 
     public scope = '';
 
     constructor(
         public readonly uuid: string,
         public readonly testId: string,
-        url: string | null
+        url: string | null,
     ) {
         if (url === null) {
             throw new Error(`Invalid url for ${uuid}`);
@@ -246,7 +257,7 @@ class FirefoxObservedSw extends ObservedSw {
     setActors({ actor, consoleActor }: { actor: string; consoleActor: string }): void {
         if (this.actor === actor && this.consoleActor === consoleActor) return;
         if (this.actor !== null || this.consoleActor !== null) {
-            console.warn('FirefoxObservedSw.setActor overwriting', actor, consoleActor, this);
+            debugLog('FirefoxObservedSw.setActor overwriting', actor, consoleActor, this);
         }
         this.actor = actor;
         this.consoleActor = consoleActor;
@@ -271,10 +282,55 @@ class FirefoxObservedSw extends ObservedSw {
         }
         debugLog(
             `SW state ${SwState[this.state]} → ${SwState[state]} ` +
-                `(uuid=${this.uuid}, url=${this._url}, testId=${this.testId})`
+            `(uuid=${this.uuid}, url=${this._url}, testId=${this.testId})`,
         );
         super.setState(state);
     }
+
+    startConsole(cached: SwConsoleMessage[]) {
+        const pending = this._pendingConsole;
+        const sameEmission = (a: SwConsoleMessage, b: SwConsoleMessage) => {
+            if (a.type() !== b.type()) return false;
+            const at = a.rdpPacket as { message?: { timeStamp?: number } };
+            const bt = b.rdpPacket as { message?: { timeStamp?: number } };
+            if (at.message?.timeStamp !== bt.message?.timeStamp) {
+                return false;
+            }
+            return a.text() == b.text();
+        };
+
+        let overlap = 0;
+        const maxN = Math.min(cached.length, pending.length);
+        for (let n = maxN; n > 0; n--) {
+            let match = true;
+            for (let i = 0; i < n; i++) {
+                if (!sameEmission(cached[cached.length - n + i], pending[i])) {
+                    match = false;
+                    break;
+                }
+            }
+            if (match) {
+                overlap = n;
+                break;
+            }
+        }
+        this._pendingConsole = [...cached, ...pending.slice(overlap)];
+        if (this._consoleListeners.length > 0) {
+            for (const cb of this._consoleListeners) {
+                for (const msg of this._pendingConsole) cb(msg);
+            }
+        }
+        this._consoleStarted = true;
+    }
+
+    emitConsole(msg: SwConsoleMessage): void {
+        if (!this._consoleStarted) {
+            this._pendingConsole.push(msg);
+            return;
+        }
+        super.emitConsole(msg);
+    }
+
 }
 
 class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
@@ -283,7 +339,8 @@ class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
     private readonly swByWorker = new Map<Worker, ObservedSw>();
     private readonly listeners: ((sw: ObservedServiceWorker) => void)[] = [];
 
-    async start(): Promise<void> {}
+    async start(): Promise<void> {
+    }
 
     createObserverForTest(_testInfo: TestInfo, context: BrowserContext): SwObserver {
         context.on('serviceworker', (worker: Worker) => {
@@ -306,6 +363,7 @@ class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
                 for (const sw of this.swByWorker.values()) listener(sw);
             },
             serviceWorkers: () => [...this.swByWorker.values()],
+            getAllServiceWorkers: () => [...this.swByWorker.values()],
             sendHardReload: async (page: Page) => {
                 const client = await page.context().newCDPSession(page);
                 try {
@@ -326,7 +384,7 @@ class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
             await context.close();
             await allSettledOrLog(
                 [...this.swByWorker.values()].map((sw) => sw.waitForClose(10_000)),
-                '[sw-detection:chromium] waitForClose failed in destroyObserverForTest'
+                '[sw-detection:chromium] waitForClose failed in destroyObserverForTest',
             );
         } catch (err) {
             console.warn('[sw-detection:chromium] error in destroyObserverForTest', err);
@@ -390,7 +448,7 @@ export class FirefoxRdpClient extends EventEmitter {
             onTargetDestroyed: (p: RdpPacket) => unknown;
             onConsolePacket: (p: RdpPacket) => unknown;
             onRegistrationListChanged: (p: RdpPacket) => unknown;
-        }
+        },
     ) {
         super();
         this._onEvent('type:target-available-form', handlers.onTargetAvailable);
@@ -399,7 +457,7 @@ export class FirefoxRdpClient extends EventEmitter {
         this._onEvent('type:pageError', handlers.onConsolePacket);
         this._onEvent(
             'type:serviceWorkerRegistrationListChanged',
-            handlers.onRegistrationListChanged
+            handlers.onRegistrationListChanged,
         );
         // Per-registration event (from=serviceWorkerRegistrationXX). Fires on
         // lifecycle transitions AND when a previously-idle SW spins up for a
@@ -442,8 +500,8 @@ export class FirefoxRdpClient extends EventEmitter {
             new Promise<never>((_, reject) =>
                 setTimeout(
                     () => reject(new Error('FirefoxRdpClient: connection timeout')),
-                    timeoutMs
-                )
+                    timeoutMs,
+                ),
             ),
         ]);
     }
@@ -460,7 +518,7 @@ export class FirefoxRdpClient extends EventEmitter {
         return tabs
             .filter(
                 (t): t is { actor: string; url: string } =>
-                    typeof t.actor === 'string' && typeof t.url === 'string'
+                    typeof t.actor === 'string' && typeof t.url === 'string',
             )
             .map((t) => ({ actor: t.actor, url: t.url }));
     }
@@ -485,7 +543,7 @@ export class FirefoxRdpClient extends EventEmitter {
     _sendAsync(
         to: string,
         payload: Record<string, unknown>,
-        handlers: { onAck: (p: RdpPacket) => void; onCancel?: (reason: string) => void }
+        handlers: { onAck: (p: RdpPacket) => void; onCancel?: (reason: string) => void },
     ): void {
         if (this.stopped) {
             handlers.onCancel?.('socket closed');
@@ -510,7 +568,7 @@ export class FirefoxRdpClient extends EventEmitter {
     stopSwConsolePipeAsync(
         consoleActor: string,
         onStopped: () => void,
-        onCancel?: (reason: string) => void
+        onCancel?: (reason: string) => void,
     ): void {
         this._sendAsync(
             consoleActor,
@@ -523,7 +581,7 @@ export class FirefoxRdpClient extends EventEmitter {
                 onCancel:
                     onCancel ??
                     ((r) => debugLog('stopListeners canceled', { consoleActor, reason: r })),
-            }
+            },
         );
     }
 
@@ -534,7 +592,7 @@ export class FirefoxRdpClient extends EventEmitter {
         const resp = await this._request(
             consoleActor,
             { type: 'startListeners', listeners: ['ConsoleAPI', 'PageError'] },
-            timeoutMs
+            timeoutMs,
         );
         debugLog('rx', `startListeners ack ${consoleActor}: ${JSON.stringify(resp)}`);
     }
@@ -547,7 +605,7 @@ export class FirefoxRdpClient extends EventEmitter {
     async stopSwConsolePipe(
         consoleActor: string,
         timeoutMs = 20_000,
-        context = 'stopSwConsolePipe'
+        context = 'stopSwConsolePipe',
     ): Promise<void> {
         try {
             // Symmetric to startSwConsolePipe: stoppedListeners is only the newly
@@ -555,13 +613,13 @@ export class FirefoxRdpClient extends EventEmitter {
             const resp = await this._request(
                 consoleActor,
                 { type: 'stopListeners', listeners: ['ConsoleAPI', 'PageError'] },
-                timeoutMs
+                timeoutMs,
             );
             debugLog('rx', `stopListeners ack ${consoleActor}: ${JSON.stringify(resp)}`);
         } catch (e) {
             if (
                 !/timeout|cancelled|target destroyed|socket closed/.test(
-                    String((e as Error)?.message ?? e)
+                    String((e as Error)?.message ?? e),
                 )
             )
                 throw e;
@@ -571,12 +629,12 @@ export class FirefoxRdpClient extends EventEmitter {
 
     async getCachedSwConsoleMessages(
         consoleActor: string,
-        timeoutMs = 30_000
+        timeoutMs = 30_000,
     ): Promise<RdpPacket[]> {
         const resp = await this._request(
             consoleActor,
             { type: 'getCachedMessages', messageTypes: ['ConsoleAPI', 'PageError'] },
-            timeoutMs
+            timeoutMs,
         );
         return (resp.messages as RdpPacket[] | undefined) ?? [];
     }
@@ -585,7 +643,7 @@ export class FirefoxRdpClient extends EventEmitter {
         const resp = await this._request(
             'root',
             { type: 'listServiceWorkerRegistrations' },
-            timeoutMs
+            timeoutMs,
         );
         return (resp.registrations as SwRegistration[] | undefined) ?? [];
     }
@@ -594,7 +652,7 @@ export class FirefoxRdpClient extends EventEmitter {
      * WorkerTargetActor (announced via target-available-form). */
     async startServiceWorkerRegistration(
         registrationActor: string,
-        timeoutMs = 5_000
+        timeoutMs = 5_000,
     ): Promise<void> {
         // Ack is `{from: registrationActor}`; the real signal is the
         // subsequent target-available-form event. _request validates from.
@@ -611,7 +669,7 @@ export class FirefoxRdpClient extends EventEmitter {
      * there's nothing to address. */
     async unregisterServiceWorkerRegistration(
         registrationActor: string | undefined,
-        timeoutMs = 5_000
+        timeoutMs = 5_000,
     ): Promise<void> {
         if (!registrationActor) return;
         const resp = await this._request(registrationActor, { type: 'unregister' }, timeoutMs);
@@ -629,7 +687,7 @@ export class FirefoxRdpClient extends EventEmitter {
         if (pd.traits?.watcher !== true) {
             throw new Error(
                 `root.getProcess(${id}) processDescriptor lacks traits.watcher — this Firefox ` +
-                    `cannot expose a watcher actor, SW observation is impossible. traits=${JSON.stringify(pd.traits)}`
+                `cannot expose a watcher actor, SW observation is impossible. traits=${JSON.stringify(pd.traits)}`,
             );
         }
         return pd.actor;
@@ -643,7 +701,7 @@ export class FirefoxRdpClient extends EventEmitter {
         if (traits?.service_worker !== true) {
             throw new Error(
                 `${procActor}.getWatcher returned a watcher without traits.service_worker — ` +
-                    `this Firefox cannot observe SW targets. traits=${JSON.stringify(traits)}`
+                `this Firefox cannot observe SW targets. traits=${JSON.stringify(traits)}`,
             );
         }
         return actor;
@@ -655,7 +713,7 @@ export class FirefoxRdpClient extends EventEmitter {
         await this._request(
             watcherActor,
             { type: 'watchTargets', targetType: 'service_worker' },
-            timeoutMs
+            timeoutMs,
         );
     }
 
@@ -663,7 +721,7 @@ export class FirefoxRdpClient extends EventEmitter {
         await this._request(
             watcherActor,
             { type: 'unwatchTargets', targetType: 'service_worker' },
-            timeoutMs
+            timeoutMs,
         );
     }
 
@@ -693,7 +751,7 @@ export class FirefoxRdpClient extends EventEmitter {
                 const result = handler(p);
                 if (result instanceof Promise) {
                     result.catch((e) =>
-                        console.error(`[sw-detection:firefox/rdp] ${event} handler rejected`, e, p)
+                        console.error(`[sw-detection:firefox/rdp] ${event} handler rejected`, e, p),
                     );
                 }
             } catch (e) {
@@ -705,7 +763,7 @@ export class FirefoxRdpClient extends EventEmitter {
     private async _request(
         to: string,
         payload: Record<string, unknown>,
-        timeoutMs = 20_000
+        timeoutMs = 20_000,
     ): Promise<RdpPacket> {
         if (this.stopped) throw new Error(`FirefoxRdpClient: socket closed; cannot send to ${to}`);
         return new Promise<RdpPacket>((resolve, reject) => {
@@ -717,8 +775,8 @@ export class FirefoxRdpClient extends EventEmitter {
                     if (p.error) {
                         reject(
                             new Error(
-                                `RDP error (${String(p.error)}) from ${to} for type=${String(payload.type)}: ${String(p.message ?? '')}`
-                            )
+                                `RDP error (${String(p.error)}) from ${to} for type=${String(payload.type)}: ${String(p.message ?? '')}`,
+                            ),
                         );
                         return;
                     }
@@ -729,8 +787,8 @@ export class FirefoxRdpClient extends EventEmitter {
                         reject(
                             new Error(
                                 `FirefoxRdpClient._request: ack from=${String(p.from)} does not match sent to=${to} ` +
-                                    `for type=${String(payload.type)} — RDP routing broken.`
-                            )
+                                `for type=${String(payload.type)} — RDP routing broken.`,
+                            ),
                         );
                         return;
                     }
@@ -740,8 +798,8 @@ export class FirefoxRdpClient extends EventEmitter {
                     clearTimeout(timer);
                     reject(
                         new Error(
-                            `FirefoxRdpClient.request cancelled: to=${to} type=${String(payload.type)} reason=${reason}`
-                        )
+                            `FirefoxRdpClient.request cancelled: to=${to} type=${String(payload.type)} reason=${reason}`,
+                        ),
                     );
                 },
             };
@@ -750,8 +808,8 @@ export class FirefoxRdpClient extends EventEmitter {
                 if (i >= 0) q.splice(i, 1);
                 reject(
                     new Error(
-                        `FirefoxRdpClient.request timeout: to=${to} type=${String(payload.type)} after ${timeoutMs}ms`
-                    )
+                        `FirefoxRdpClient.request timeout: to=${to} type=${String(payload.type)} after ${timeoutMs}ms`,
+                    ),
                 );
             }, timeoutMs);
             q.push(entry);
@@ -770,7 +828,7 @@ export class FirefoxRdpClient extends EventEmitter {
             const len = Number.parseInt(lenStr, 10);
             if (!Number.isFinite(len)) {
                 throw new Error(
-                    `FirefoxRdpClient: malformed length prefix "${lenStr}" in RDP stream`
+                    `FirefoxRdpClient: malformed length prefix "${lenStr}" in RDP stream`,
                 );
             }
             if (this.buffer.length - colon - 1 < len) break;
@@ -781,7 +839,7 @@ export class FirefoxRdpClient extends EventEmitter {
                 p = JSON.parse(body) as RdpPacket;
             } catch {
                 throw new Error(
-                    `FirefoxRdpClient: malformed JSON RDP packet: ${body.slice(0, 200)}`
+                    `FirefoxRdpClient: malformed JSON RDP packet: ${body.slice(0, 200)}`,
                 );
             }
             this._route(p);
@@ -800,7 +858,7 @@ export class FirefoxRdpClient extends EventEmitter {
         if (!this._greetingConsumed) {
             if (from !== 'root' || !('applicationType' in p)) {
                 throw new Error(
-                    `FirefoxRdpClient: expected greeting as first packet, got from=${from} type=${String(p.type ?? '')} keys=${Object.keys(p).join(',')}`
+                    `FirefoxRdpClient: expected greeting as first packet, got from=${from} type=${String(p.type ?? '')} keys=${Object.keys(p).join(',')}`,
                 );
             }
             this._greetingConsumed = true;
@@ -839,7 +897,8 @@ class CoalescingRunner<T> {
     private inFlight: Promise<T> | null = null;
     private pending = false;
 
-    constructor(private readonly work: () => Promise<T>) {}
+    constructor(private readonly work: () => Promise<T>) {
+    }
 
     /** All callers triggered during a single in-flight run share the same
      * eventual value — the result of the LAST work() invocation in the
@@ -870,7 +929,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     readonly firefoxUserPrefs: Readonly<Record<string, boolean>>;
     readonly rdp: FirefoxRdpClient;
     private readonly swRegistrationPoller = new CoalescingRunner(() =>
-        this._syncRegistrationsPass()
+        this._syncRegistrationsPass(),
     );
 
     private watcherActor: string | null = null;
@@ -922,7 +981,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (this.currentTestInfo) {
             throw new Error(
                 `createObserverForTest: previous observer (test=${this.currentTestInfo.testId}) ` +
-                    `yet when creating one for test=${testInfo.testId}`
+                `yet when creating one for test=${testInfo.testId}`,
             );
         }
         const liveSws = this.liveServiceWorkers();
@@ -931,7 +990,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 'Unexpected live sws',
                 testInfo.title,
                 testInfo.testId,
-                this.allServiceWorkers()
+                this.allServiceWorkers(),
             );
         }
         this.currentTestInfo = testInfo;
@@ -942,6 +1001,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 for (const sw of this.serviceWorkers()) listener(sw);
             },
             serviceWorkers: () => [...this.serviceWorkers()],
+            getAllServiceWorkers: () => [...this.allServiceWorkers()],
             sendHardReload: (page) => this.sendHardReload(page),
         };
     }
@@ -949,7 +1009,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     async destroyObserverForTest(
         testInfo: TestInfo,
         context: BrowserContext,
-        timeoutMs = 5_000
+        timeoutMs = 10_000,
     ): Promise<void> {
         try {
             this.stopping = true;
@@ -958,13 +1018,13 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             if (!obs || obs.testId !== testInfo.testId) {
                 console.warn(
                     `destroyObserverForTest: no matching observer for ${testInfo.testId} ` +
-                        `(current=${obs?.testId ?? 'none'})`
+                    `(current=${obs?.testId ?? 'none'})`,
                 );
             }
             const regs = await this.syncRegistrations();
             await allSettledOrLog(
                 regs.map((r) => this.rdp.unregisterServiceWorkerRegistration(r.actor)),
-                '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest'
+                '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest',
             );
             await context.close();
 
@@ -978,17 +1038,20 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             while (remaining.length > 0 && Date.now() < deadline) {
                 await new Promise((r) => setTimeout(r, 200));
                 remaining = await this.syncRegistrations();
+                await allSettledOrLog(
+                    remaining.map((r) => this.rdp.unregisterServiceWorkerRegistration(r.actor)),
+                    '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest',
+                );
             }
             if (remaining.length > 0) {
-                debugLog(
+                console.warn(
                     `[sw-detection:firefox/rdp] destroyObserverForTest: regs still present after ${timeoutMs / 1000}`,
                     testInfo.title,
                     testInfo.testId,
                     remaining,
-                    this.liveServiceWorkers()
+                    this.allServiceWorkers(),
                 );
                 for (const sw of this.liveServiceWorkers()) {
-                    console.warn('--------------------------------------------------------->', sw);
                     sw.setState(SwState.Ghost);
                 }
             }
@@ -1016,7 +1079,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         // Timeout per-SW rather than hang. Already-closed SWs short-circuit.
         await allSettledOrLog(
             livesSws.map((sw) => sw.waitForClose(waitForClosedMs)),
-            '[sw-detection:firefox/rdp] waitForClose failed in tracker.stop'
+            '[sw-detection:firefox/rdp] waitForClose failed in tracker.stop',
         );
 
         // Teardown is best-effort: the actor may be racing with target-destroyed
@@ -1028,12 +1091,12 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             const consoleActor = sw.consoleActor;
             if (!consoleActor) continue;
             teardowns.push(
-                this.rdp.stopSwConsolePipe(consoleActor, 500, 'teardown stopSwConsolePipe')
+                this.rdp.stopSwConsolePipe(consoleActor, 500, 'teardown stopSwConsolePipe'),
             );
         }
         await allSettledOrLog(
             teardowns,
-            '[sw-detection:firefox/rdp] stopSwConsolePipe failed in tracker.stop'
+            '[sw-detection:firefox/rdp] stopSwConsolePipe failed in tracker.stop',
         );
 
         if (this.watcherActor) {
@@ -1043,7 +1106,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             } catch (e) {
                 if (
                     !/timeout|cancelled|target destroyed|socket closed/.test(
-                        String((e as Error)?.message ?? e)
+                        String((e as Error)?.message ?? e),
                     )
                 )
                     throw e;
@@ -1065,7 +1128,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (!this.currentTestInfo) {
             throw new Error(
                 'serviceWorkers() called with no current test — tracker has no test to filter by. ' +
-                    'Call between createObserverForTest and destroyObserverForTest only.'
+                'Call between createObserverForTest and destroyObserverForTest only.',
             );
         }
         const t = this.currentTestInfo.testId;
@@ -1091,7 +1154,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         const tab = tabs.find((t) => normalize(t.url) === target);
         if (!tab) {
             throw new Error(
-                `sendHardReload: no tab matches "${pageUrl}" in listTabs (found ${tabs.length})`
+                `sendHardReload: no tab matches "${pageUrl}" in listTabs (found ${tabs.length})`,
             );
         }
         const wgActor = await this.rdp.getTabFrameActor(tab.actor);
@@ -1120,7 +1183,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (this.currentTestInfo === null && regs.length > 0) {
             console.warn(
                 '[sw-detection:firefox/rdp] between-tests poll saw lingering registrations',
-                regs.map((r) => ({ actor: r.actor, scope: r.scope }))
+                regs.map((r) => ({ actor: r.actor, scope: r.scope })),
             );
         }
 
@@ -1168,7 +1231,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                         const msg = String((err as Error)?.message ?? err);
                         if (/noSuchActor|socket closed/.test(msg)) return;
                         console.warn('[sw-detection:firefox/rdp] reg.start failed', actor, msg);
-                    })
+                    }),
                 );
             }
         }
@@ -1212,7 +1275,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (pending.length > 0) {
             await allSettledOrLog(
                 pending,
-                '[sw-detection:firefox/rdp] pending op failed in poll pass'
+                '[sw-detection:firefox/rdp] pending op failed in poll pass',
             );
         }
         return regs;
@@ -1232,7 +1295,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 `[sw-detection pid=${process.pid}] TRUE-ORPHAN uuid=${parsed.uuid} url=${parsed.url}`,
                 this.currentTestInfo?.title,
                 p,
-                this.allServiceWorkers()
+                this.allServiceWorkers(),
             );
         }
         debugLog('target-available-form received', {
@@ -1269,7 +1332,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     }
 
     private _parseSwTarget(
-        p: RdpPacket
+        p: RdpPacket,
     ): { actor: string; consoleActor: string; uuid: string; url: string } | null {
         const parsed = this._parseSwTargetHead(p);
         if (!parsed) return null;
@@ -1280,8 +1343,8 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (!consoleActor || !uuid || !url) {
             console.warn(
                 '[sw-detection:firefox/rdp] service_worker target-available-form missing required field(s); ' +
-                    'the capability spec needs updating against the current Firefox.',
-                { hasConsoleActor: !!consoleActor, hasId: !!uuid, hasUrl: !!url, rawTarget: t }
+                'the capability spec needs updating against the current Firefox.',
+                { hasConsoleActor: !!consoleActor, hasId: !!uuid, hasUrl: !!url, rawTarget: t },
             );
             throw new Error('_onTargetAvailable missing firefox arguments');
         }
@@ -1307,7 +1370,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             if (!this.currentTestInfo) {
                 throw new Error(
                     `_upsertSw: brand-new uuid=${uuid} with no active observer — ` +
-                        `can't attribute to a test (url=${url})`
+                    `can't attribute to a test (url=${url})`,
                 );
             }
             const testId = this.currentTestInfo.testId;
@@ -1319,9 +1382,9 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (sw.isClosed) {
             debugLog(
                 `_upsertSw: re-upsert against closed SW ${uuid} ` +
-                    `(url=${sw.url()}, testId=${sw.testId}, ` +
-                    `hadActors=${sw.actor !== null || sw.consoleActor !== null}) — ` +
-                    `Gecko re-emitted or we cleaned up prematurely.`
+                `(url=${sw.url()}, testId=${sw.testId}, ` +
+                `hadActors=${sw.actor !== null || sw.consoleActor !== null}) — ` +
+                `Gecko re-emitted or we cleaned up prematurely.`,
             );
             return null;
         }
@@ -1341,6 +1404,17 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             });
             return;
         }
+        // One-shot per uuid. target-available-form re-fires per phase
+        // transition; without this guard we'd call getCachedMessages
+        // repeatedly and double-deliver install-tick messages.
+        if (sw.consoleAttachStarted) {
+            debugLog('_attachConsolePipe: already attached', {
+                url: sw.url(),
+                uuid: sw.uuid,
+            });
+            return;
+        }
+        sw.consoleAttachStarted = true;
         const consoleActor = sw.consoleActor!;
         try {
             await this._awaitCancellable(sw, this.rdp.startSwConsolePipe(consoleActor));
@@ -1358,13 +1432,15 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         // Canceled by target-destroyed if the worker dies mid-call (Firefox
         // can hang getCachedMessages silently on a redundant worker — the
         // cancel hook prevents the wall-clock wait).
+        let cached: SwConsoleMessage[] = [];
         try {
-            const cached = await this._awaitCancellable(
+            const pkts = await this._awaitCancellable(
                 sw,
-                this.rdp.getCachedSwConsoleMessages(consoleActor)
+                this.rdp.getCachedSwConsoleMessages(consoleActor),
             );
-            for (const m of cached) sw.emitConsole(this._shapeMessage(m));
+            cached = pkts.map((p) => this._shapeMessage(p));
         } catch (e) {
+            cached = [{ text: () => 'getCached call error', type: () => 'invalid' }];
             const msg = String((e as Error)?.message ?? e);
             if (/noSuchActor|target destroyed|target canceled/.test(msg)) {
                 debugLog('getCachedMessages canceled/dead', {
@@ -1373,12 +1449,18 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                     msg,
                 });
             } else {
-                console.warn('[sw-detection:firefox/rdp] getCachedMessages failed', {
-                    url: sw.url(),
-                    uuid: sw.uuid,
-                    error: msg,
-                });
+                console.warn(
+                    '[sw-detection:firefox/rdp] getCachedMessages failed',
+                    {
+                        url: sw.url(),
+                        uuid: sw.uuid,
+                        error: msg,
+                    },
+                    e,
+                );
             }
+        } finally {
+            sw.startConsole(cached);
         }
     }
 
@@ -1399,7 +1481,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 (e) => {
                     sw.cancel = null;
                     reject(e);
-                }
+                },
             );
         });
     }
@@ -1425,7 +1507,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 `got a message from ${from} with unknown SW`,
                 p,
                 this.currentTestInfo?.title,
-                this.allServiceWorkers()
+                this.allServiceWorkers(),
             );
             return;
         }
@@ -1435,71 +1517,125 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 p,
                 sw,
                 this.currentTestInfo?.title,
-                this.allServiceWorkers()
+                this.allServiceWorkers(),
             );
             return;
         }
         sw.emitConsole(this._shapeMessage(p));
     }
 
-    /** Decode consoleAPICall / pageError / cached message into SwConsoleMessage. */
+    /** Decode consoleAPICall / pageError into SwConsoleMessage. Live and
+     * cached packets share the same nested shape in Firefox 150. */
     private _shapeMessage(p: RdpPacket): SwConsoleMessage {
         const t = String(p.type ?? '');
         if (t === 'consoleAPICall') {
             const m = (p as { message?: { arguments?: unknown[]; level?: string } }).message ?? {};
-            const level = String(m.level ?? 'log');
-            const text = (m.arguments ?? []).map((arg) => this._gripToString(arg)).join(' ');
-            return { text: () => text, type: () => level };
+            const args = m.arguments ?? [];
+            const RDP_LEVEL_TO_CHROME: Record<string, string> = {
+                warn: 'warning',
+                group: 'startGroup',
+                groupCollapsed: 'startGroupCollapsed',
+                groupEnd: 'endGroup',
+            };
+            const rawLevel = String(m.level ?? 'log');
+            const level = RDP_LEVEL_TO_CHROME[rawLevel] ?? rawLevel;
+            const text = args.map((a) => this._gripToString(a)).join(' ');
+            return { text: () => text, type: () => level, rdpPacket: p };
         }
         if (t === 'pageError') {
             const pe = (p as { pageError?: { errorMessage?: string } }).pageError ?? {};
-            return { text: () => String(pe.errorMessage ?? ''), type: () => 'error' };
+            return { text: () => String(pe.errorMessage ?? ''), type: () => 'error', rdpPacket: p };
         }
-        // getCachedMessages array items discriminate via _type.
-        const tagged = p as { _type?: string };
-        if (tagged._type === 'ConsoleAPI')
-            return this._shapeMessage({ ...p, type: 'consoleAPICall' } as RdpPacket);
-        if (tagged._type === 'PageError')
-            return this._shapeMessage({ ...p, type: 'pageError' } as RdpPacket);
         console.warn('[sw-detection:firefox/rdp] _shapeMessage: unknown packet shape', {
             type: t,
-            _type: tagged._type,
             keys: Object.keys(p),
         });
-        return { text: () => '', type: () => 'log' };
+        return { text: () => 'sw-detection parsing error', type: () => 'invalid', rdpPacket: p };
     }
 
-    private _gripToString(arg: unknown): string {
-        if (typeof arg === 'string') return arg;
-        if (arg === null || typeof arg !== 'object') return String(arg);
-        const g = arg as { type?: string; initial?: string; preview?: unknown };
-        switch (g.type) {
-            case 'longString':
-                return typeof g.initial === 'string' ? g.initial : '';
+    private _gripToString(val: unknown, nested = false): string {
+        type RDPArg =
+            | string
+            | number
+            | boolean
+            | null
+            | { type: 'null' | 'undefined' | 'Infinity' | '-Infinity' | 'NaN' | '-0' }
+            | { type: 'symbol'; name?: string }
+            | { type: 'BigInt'; text: string }
+            | { type: 'longString'; initial: string }
+            | {
+            type: 'object';
+            class?: string;
+            displayString?: string;
+            preview?: {
+                kind?: string;
+                items?: RDPArg[];
+                length?: number;
+                nodeName?: string;
+                attributes?: Record<string, string>;
+                name?: string;
+                message?: string;
+                ownProperties?: Record<string, { value?: RDPArg }>;
+                wrappedValue?: RDPArg;
+            };
+        };
+        const arg = val as RDPArg;
+        if (arg === null) return 'null';
+        if (typeof arg === 'string') return nested ? JSON.stringify(arg) : arg;
+        if (typeof arg !== 'object') return String(arg);
+        switch (arg.type) {
+            // JSON.stringify coerces NaN/Infinity/undefined → null and -0 → 0, so
+            // mirror that when nested (we're rebuilding what wire JSON.stringify
+            // would have produced). Unnested: show the readable grip name.
             case 'null':
                 return 'null';
             case 'undefined':
-                return 'undefined';
+                return nested ? 'null' : 'undefined';
             case 'NaN':
-                return 'NaN';
             case 'Infinity':
-                return 'Infinity';
             case '-Infinity':
-                return '-Infinity';
+                return nested ? 'null' : arg.type;
             case '-0':
-                return '-0';
-            case 'object':
-                return this._safeStringify(g.preview ?? arg);
-            default:
-                return this._safeStringify(arg);
-        }
-    }
+                return nested ? '0' : '-0';
+            case 'symbol':
+                return `Symbol(${arg.name ?? ''})`;
+            case 'BigInt':
+                return `${arg.text}n`;
+            case 'longString':
+                return `${arg.initial}…`;
+            case 'object': {
+                const { class: cls = 'Object', preview: p } = arg;
+                if (!p) return arg.displayString ?? `[object ${cls}]`;
 
-    private _safeStringify(x: unknown): string {
-        try {
-            return JSON.stringify(x);
-        } catch {
-            return String(x);
+                if (p.kind === 'ArrayLike' && p.items) {
+                    const items = p.items.map((it) => this._gripToString(it, true)).join(',');
+                    const more = (p.length ?? 0) > p.items.length ? ',…' : '';
+                    return cls === 'Array'
+                        ? `[${items}${more}]`
+                        : `${cls}(${p.length}) [${items}${more}]`;
+                }
+                if (p.kind === 'DOMNode' && p.nodeName) {
+                    const id = p.attributes?.id ? `#${p.attributes.id}` : '';
+                    const c = p.attributes?.class
+                        ? `.${p.attributes.class.trim().replace(/\s+/g, '.')}`
+                        : '';
+                    return `<${p.nodeName.toLowerCase()}${id}${c}>`;
+                }
+                if (p.kind === 'Error') return `${p.name ?? cls}: ${p.message ?? ''}`;
+                if (p.ownProperties) {
+                    const entries = Object.entries(p.ownProperties).map(
+                        ([k, v]) =>
+                            `${JSON.stringify(k)}:${v.value !== undefined ? this._gripToString(v.value, true) : 'null'}`,
+                    );
+                    const body = `{${entries.join(',')}}`;
+                    return cls === 'Object' ? body : `${cls} ${body}`;
+                }
+                return p.wrappedValue !== undefined
+                    ? this._gripToString(p.wrappedValue, nested)
+                    : arg.displayString ?? `[object ${cls}]`;
+            }
+            default:
+                return JSON.stringify(arg);
         }
     }
 }

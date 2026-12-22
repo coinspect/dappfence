@@ -16,6 +16,7 @@ import {
     createServiceWorkersTracker,
     type ObservedServiceWorker,
     type ServiceWorkersTracker,
+    SwObserver,
 } from './sw-detection';
 
 declare global {
@@ -101,7 +102,9 @@ export type SWHelper = {
      * — on Firefox that call always returns []. Backed by our SwObserver,
      * so it works identically on both engines.
      */
+    getSwObserver: () => SwObserver;
     getServiceWorkers: () => ServiceWorkerWithClose[];
+    getAllServiceWorkers: () => ObservedServiceWorker[]; // only for debuggign
     consoleLogRegistration(registration: ServiceWorkerRegistration): void;
     waitForServiceWorkerActivation: (onPage?: Page) => Promise<string>;
     waitForServiceWorkerMessage: (msg: string) => Promise<{ worker: Worker; msg: ConsoleMessage }>;
@@ -379,7 +382,9 @@ async function swHelper(
                 resolvers.push({ desiredLength, resolve, reject })
             );
         },
+        getSwObserver: () => swObserver,
         getServiceWorkers: () => [...swList],
+        getAllServiceWorkers: () => swObserver.getAllServiceWorkers(),
         waitForServiceWorkerMessage: async (
             msg: string
         ): Promise<{ worker: Worker; msg: ConsoleMessage }> => {
