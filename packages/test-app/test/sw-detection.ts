@@ -25,7 +25,7 @@ function debugLog(...args: unknown[]): void {
     if (!process.env.FIREFOX_RDP_DEBUG) return;
     console.log(
         `[DEBUG][sw-detection pid=${process.pid} t=${performance.now().toFixed(1)}]`,
-        ...args,
+        ...args
     );
 }
 
@@ -157,8 +157,7 @@ class ObservedSw implements ObservedServiceWorker {
     protected _consoleListeners: ((msg: SwConsoleMessage) => void)[] = [];
     private _closeListeners: (() => void)[] = [];
 
-    constructor(protected _url: string) {
-    }
+    constructor(protected _url: string) {}
 
     url(): string {
         return this._url;
@@ -172,7 +171,7 @@ class ObservedSw implements ObservedServiceWorker {
     on(event: 'close', listener: () => void): void;
     on(
         event: 'console' | 'close',
-        listener: ((msg: SwConsoleMessage) => void) | (() => void),
+        listener: ((msg: SwConsoleMessage) => void) | (() => void)
     ): void {
         if (event === 'console') {
             const cb = listener as (msg: SwConsoleMessage) => void;
@@ -212,11 +211,11 @@ class ObservedSw implements ObservedServiceWorker {
                     reject(
                         new Error(
                             `ObservedServiceWorker.waitForClose timeout: ` +
-                            `state=${this.state} ` +
-                            `url=${this._url}`,
-                        ),
+                                `state=${this.state} ` +
+                                `url=${this._url}`
+                        )
                     ),
-                timeoutMs,
+                timeoutMs
             );
             this._closeListeners.push(() => {
                 clearTimeout(t);
@@ -233,20 +232,14 @@ class FirefoxObservedSw extends ObservedSw {
     protected _consoleStarted = false;
     public actor: string | null = null;
     public consoleActor: string | null = null;
-    public cancel: (() => void) | null = null;
-    // Firefox fires target-available-form per lifecycle phase (evaluating →
-    // installing → waiting → active) for the same uuid. Attach only once —
-    // otherwise `getCachedMessages` is called multiple times and delivers the
-    // early install-tick messages (`Security SW installing`, `skipping
-    // waiting for activation`) more than once.
-    public consoleAttachStarted = false;
+    public consoleAttachedTo: string | null = null;
 
     public scope = '';
 
     constructor(
         public readonly uuid: string,
         public readonly testId: string,
-        url: string | null,
+        url: string | null
     ) {
         if (url === null) {
             throw new Error(`Invalid url for ${uuid}`);
@@ -268,10 +261,6 @@ class FirefoxObservedSw extends ObservedSw {
     }
 
     setState(state: SwState): void {
-        // Monotonicity: SW lifecycle moves forward, never backwards.
-        // Loud warn surfaces the bug (Firefox behaving unexpectedly, or
-        // our own ordering race). Doesn't block — still assigns, so
-        // downstream behavior stays observable.
         if (state < this.state) {
             console.warn('FirefoxObservedSw.setState backwards transition', {
                 uuid: this.uuid,
@@ -282,7 +271,7 @@ class FirefoxObservedSw extends ObservedSw {
         }
         debugLog(
             `SW state ${SwState[this.state]} → ${SwState[state]} ` +
-            `(uuid=${this.uuid}, url=${this._url}, testId=${this.testId})`,
+                `(uuid=${this.uuid}, url=${this._url}, testId=${this.testId})`
         );
         super.setState(state);
     }
@@ -330,7 +319,6 @@ class FirefoxObservedSw extends ObservedSw {
         }
         super.emitConsole(msg);
     }
-
 }
 
 class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
@@ -339,8 +327,7 @@ class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
     private readonly swByWorker = new Map<Worker, ObservedSw>();
     private readonly listeners: ((sw: ObservedServiceWorker) => void)[] = [];
 
-    async start(): Promise<void> {
-    }
+    async start(): Promise<void> {}
 
     createObserverForTest(_testInfo: TestInfo, context: BrowserContext): SwObserver {
         context.on('serviceworker', (worker: Worker) => {
@@ -377,14 +364,10 @@ class ChromiumServiceWorkersTracker implements ServiceWorkersTracker {
 
     async destroyObserverForTest(_testInfo: TestInfo, context: BrowserContext): Promise<void> {
         try {
-            // context.close triggers worker.on('close') → sw.setState('closed'),
-            // which resolves each tracked SW's waitForClose. Playwright will
-            // close the context again at its own fixture teardown; the second
-            // close is a benign no-op.
             await context.close();
             await allSettledOrLog(
                 [...this.swByWorker.values()].map((sw) => sw.waitForClose(10_000)),
-                '[sw-detection:chromium] waitForClose failed in destroyObserverForTest',
+                '[sw-detection:chromium] waitForClose failed in destroyObserverForTest'
             );
         } catch (err) {
             console.warn('[sw-detection:chromium] error in destroyObserverForTest', err);
@@ -428,9 +411,8 @@ export class FirefoxRdpClient extends EventEmitter {
     private socket: net.Socket | null = null;
     private buffer = Buffer.alloc(0);
     // Queue entries carry both a packet handler (for normal acks) and a cancel
-    // callback (so external events — target-destroyed-form, socket close — can
-    // synchronously reject pending resolvers instead of making them wait for
-    // their timeout). Matches Firefox DevTools' front-pool rejection pattern.
+    // callback (so external events can synchronously reject pending resolvers
+    // instead of making them wait for their timeout).
     private readonly queues = new Map<
         string,
         Array<{
@@ -448,7 +430,7 @@ export class FirefoxRdpClient extends EventEmitter {
             onTargetDestroyed: (p: RdpPacket) => unknown;
             onConsolePacket: (p: RdpPacket) => unknown;
             onRegistrationListChanged: (p: RdpPacket) => unknown;
-        },
+        }
     ) {
         super();
         this._onEvent('type:target-available-form', handlers.onTargetAvailable);
@@ -457,20 +439,14 @@ export class FirefoxRdpClient extends EventEmitter {
         this._onEvent('type:pageError', handlers.onConsolePacket);
         this._onEvent(
             'type:serviceWorkerRegistrationListChanged',
-            handlers.onRegistrationListChanged,
+            handlers.onRegistrationListChanged
         );
-        // Per-registration event (from=serviceWorkerRegistrationXX). Fires on
-        // lifecycle transitions AND when a previously-idle SW spins up for a
-        // fetch event — our cue to re-attach a detached live SW.
         this._onEvent('type:registration-changed', handlers.onRegistrationListChanged);
     }
 
     /** Open the socket, wait for Gecko's greeting, then bring up the SW
      * watcher. Call AFTER `browser.launch` so the debugger-server socket exists. */
     async start(timeoutMs = 30_000): Promise<void> {
-        // Gecko sends the greeting unprompted from 'root' right after connect.
-        // Pre-queue a handler so it matches the FIFO like any other root ack —
-        // removes the special-case in _route.
         const greetingPromise = new Promise<RdpPacket>((resolve, reject) => {
             const q = this.queues.get('root') ?? [];
             q.push({
@@ -486,8 +462,6 @@ export class FirefoxRdpClient extends EventEmitter {
         this.socket.on('error', (e) => this.emit('socket-error', e));
         this.socket.on('close', () => {
             this.stopped = true;
-            // Drain every pending resolver — none can possibly ack now.
-            // Follows Firefox DevTools' transport-closed rejection discipline.
             this._drainAllQueues('socket closed');
             this.emit('socket-close');
         });
@@ -500,8 +474,8 @@ export class FirefoxRdpClient extends EventEmitter {
             new Promise<never>((_, reject) =>
                 setTimeout(
                     () => reject(new Error('FirefoxRdpClient: connection timeout')),
-                    timeoutMs,
-                ),
+                    timeoutMs
+                )
             ),
         ]);
     }
@@ -518,7 +492,7 @@ export class FirefoxRdpClient extends EventEmitter {
         return tabs
             .filter(
                 (t): t is { actor: string; url: string } =>
-                    typeof t.actor === 'string' && typeof t.url === 'string',
+                    typeof t.actor === 'string' && typeof t.url === 'string'
             )
             .map((t) => ({ actor: t.actor, url: t.url }));
     }
@@ -543,7 +517,7 @@ export class FirefoxRdpClient extends EventEmitter {
     _sendAsync(
         to: string,
         payload: Record<string, unknown>,
-        handlers: { onAck: (p: RdpPacket) => void; onCancel?: (reason: string) => void },
+        handlers: { onAck: (p: RdpPacket) => void; onCancel?: (reason: string) => void }
     ): void {
         if (this.stopped) {
             handlers.onCancel?.('socket closed');
@@ -568,7 +542,7 @@ export class FirefoxRdpClient extends EventEmitter {
     stopSwConsolePipeAsync(
         consoleActor: string,
         onStopped: () => void,
-        onCancel?: (reason: string) => void,
+        onCancel?: (reason: string) => void
     ): void {
         this._sendAsync(
             consoleActor,
@@ -581,69 +555,77 @@ export class FirefoxRdpClient extends EventEmitter {
                 onCancel:
                     onCancel ??
                     ((r) => debugLog('stopListeners canceled', { consoleActor, reason: r })),
-            },
+            }
         );
     }
 
     async startSwConsolePipe(consoleActor: string, timeoutMs = 20_000): Promise<void> {
-        // Ack shape: `{from, startedListeners: <array of NEWLY activated listeners>}`.
-        // Gecko omits already-active listeners from startedListeners, so asserting
-        // the request echo is wrong. _request's from-check + no-error is enough.
-        const resp = await this._request(
-            consoleActor,
-            { type: 'startListeners', listeners: ['ConsoleAPI', 'PageError'] },
-            timeoutMs,
-        );
-        debugLog('rx', `startListeners ack ${consoleActor}: ${JSON.stringify(resp)}`);
+        try {
+            const resp = await this._request(
+                consoleActor,
+                { type: 'startListeners', listeners: ['ConsoleAPI', 'PageError'] },
+                timeoutMs
+            );
+            debugLog('rx', `startListeners ack ${consoleActor}: ${JSON.stringify(resp)}`);
+        } catch (e) {
+            if (
+                !/timeout|cancelled|target destroyed|retired|socket closed|noSuchActor/.test(
+                    String((e as Error)?.message ?? e)
+                )
+            ) {
+                throw e;
+            }
+        }
     }
 
-    // Best-effort: callers run this during teardown or SW retirement, where
-    // the actor is often racing target-destroyed. Timeout / cancelled /
-    // target destroyed / socket closed are the expected race outcomes and
-    // get swallowed with a debug line tagged by `context`. Anything else
-    // bubbles — those are real bugs.
-    async stopSwConsolePipe(
-        consoleActor: string,
-        timeoutMs = 20_000,
-        context = 'stopSwConsolePipe',
-    ): Promise<void> {
+    async stopSwConsolePipe(consoleActor: string, timeoutMs = 500): Promise<void> {
         try {
-            // Symmetric to startSwConsolePipe: stoppedListeners is only the newly
-            // deactivated set, not the requested set.
             const resp = await this._request(
                 consoleActor,
                 { type: 'stopListeners', listeners: ['ConsoleAPI', 'PageError'] },
-                timeoutMs,
+                timeoutMs
             );
             debugLog('rx', `stopListeners ack ${consoleActor}: ${JSON.stringify(resp)}`);
         } catch (e) {
             if (
                 !/timeout|cancelled|target destroyed|socket closed/.test(
-                    String((e as Error)?.message ?? e),
+                    String((e as Error)?.message ?? e)
                 )
-            )
+            ) {
                 throw e;
-            debugLog(`${context} timeout (expected race)`, { consoleActor });
+            }
         }
     }
 
     async getCachedSwConsoleMessages(
         consoleActor: string,
-        timeoutMs = 30_000,
+        timeoutMs = 30_000
     ): Promise<RdpPacket[]> {
-        const resp = await this._request(
-            consoleActor,
-            { type: 'getCachedMessages', messageTypes: ['ConsoleAPI', 'PageError'] },
-            timeoutMs,
-        );
-        return (resp.messages as RdpPacket[] | undefined) ?? [];
+        try {
+            const resp = await this._request(
+                consoleActor,
+                { type: 'getCachedMessages', messageTypes: ['ConsoleAPI', 'PageError'] },
+                timeoutMs
+            );
+            return (resp.messages as RdpPacket[] | undefined) ?? [];
+        } catch (e) {
+            if (
+                !/timeout|cancelled|target destroyed|retired|socket closed|noSuchActor/.test(
+                    String((e as Error)?.message ?? e)
+                )
+            ) {
+                throw e;
+            }
+            debugLog(`getCachedSwConsoleMessages raced (expected)`, { consoleActor });
+            return [];
+        }
     }
 
     async listServiceWorkerRegistrations(timeoutMs = 5_000): Promise<SwRegistration[]> {
         const resp = await this._request(
             'root',
             { type: 'listServiceWorkerRegistrations' },
-            timeoutMs,
+            timeoutMs
         );
         return (resp.registrations as SwRegistration[] | undefined) ?? [];
     }
@@ -652,10 +634,8 @@ export class FirefoxRdpClient extends EventEmitter {
      * WorkerTargetActor (announced via target-available-form). */
     async startServiceWorkerRegistration(
         registrationActor: string,
-        timeoutMs = 5_000,
+        timeoutMs = 5_000
     ): Promise<void> {
-        // Ack is `{from: registrationActor}`; the real signal is the
-        // subsequent target-available-form event. _request validates from.
         await this._request(registrationActor, { type: 'start' }, timeoutMs);
     }
 
@@ -669,7 +649,7 @@ export class FirefoxRdpClient extends EventEmitter {
      * there's nothing to address. */
     async unregisterServiceWorkerRegistration(
         registrationActor: string | undefined,
-        timeoutMs = 5_000,
+        timeoutMs = 5_000
     ): Promise<void> {
         if (!registrationActor) return;
         const resp = await this._request(registrationActor, { type: 'unregister' }, timeoutMs);
@@ -687,7 +667,7 @@ export class FirefoxRdpClient extends EventEmitter {
         if (pd.traits?.watcher !== true) {
             throw new Error(
                 `root.getProcess(${id}) processDescriptor lacks traits.watcher — this Firefox ` +
-                `cannot expose a watcher actor, SW observation is impossible. traits=${JSON.stringify(pd.traits)}`,
+                    `cannot expose a watcher actor, SW observation is impossible. traits=${JSON.stringify(pd.traits)}`
             );
         }
         return pd.actor;
@@ -701,19 +681,17 @@ export class FirefoxRdpClient extends EventEmitter {
         if (traits?.service_worker !== true) {
             throw new Error(
                 `${procActor}.getWatcher returned a watcher without traits.service_worker — ` +
-                `this Firefox cannot observe SW targets. traits=${JSON.stringify(traits)}`,
+                    `this Firefox cannot observe SW targets. traits=${JSON.stringify(traits)}`
             );
         }
         return actor;
     }
 
     async watchTargets(watcherActor: string, timeoutMs = 40_000): Promise<void> {
-        // Ack is just `{from: watcherActor}`; _request validates from.
-        // Targets arrive separately via target-available-form events.
         await this._request(
             watcherActor,
             { type: 'watchTargets', targetType: 'service_worker' },
-            timeoutMs,
+            timeoutMs
         );
     }
 
@@ -721,7 +699,7 @@ export class FirefoxRdpClient extends EventEmitter {
         await this._request(
             watcherActor,
             { type: 'unwatchTargets', targetType: 'service_worker' },
-            timeoutMs,
+            timeoutMs
         );
     }
 
@@ -751,7 +729,7 @@ export class FirefoxRdpClient extends EventEmitter {
                 const result = handler(p);
                 if (result instanceof Promise) {
                     result.catch((e) =>
-                        console.error(`[sw-detection:firefox/rdp] ${event} handler rejected`, e, p),
+                        console.error(`[sw-detection:firefox/rdp] ${event} handler rejected`, e, p)
                     );
                 }
             } catch (e) {
@@ -763,9 +741,10 @@ export class FirefoxRdpClient extends EventEmitter {
     private async _request(
         to: string,
         payload: Record<string, unknown>,
-        timeoutMs = 20_000,
+        timeoutMs = 20_000
     ): Promise<RdpPacket> {
         if (this.stopped) throw new Error(`FirefoxRdpClient: socket closed; cannot send to ${to}`);
+        const callerStack = new Error().stack;
         return new Promise<RdpPacket>((resolve, reject) => {
             const q = this.queues.get(to) ?? [];
             this.queues.set(to, q);
@@ -775,42 +754,39 @@ export class FirefoxRdpClient extends EventEmitter {
                     if (p.error) {
                         reject(
                             new Error(
-                                `RDP error (${String(p.error)}) from ${to} for type=${String(payload.type)}: ${String(p.message ?? '')}`,
-                            ),
+                                `RDP error (${String(p.error)}) from ${to} for type=${String(payload.type)}: ${String(p.message ?? '')}`
+                            )
                         );
                         return;
                     }
-                    // Routing is by-actor FIFO, so the resolved packet must have
-                    // from=to. If it doesn't, something is structurally wrong in
-                    // _route or the queues — fail loud before the caller is misled.
                     if (p.from !== to) {
-                        reject(
-                            new Error(
-                                `FirefoxRdpClient._request: ack from=${String(p.from)} does not match sent to=${to} ` +
-                                `for type=${String(payload.type)} — RDP routing broken.`,
-                            ),
+                        const err = new Error(
+                            `FirefoxRdpClient._request: ack from=${String(p.from)} does not match sent to=${to} ` +
+                                `for type=${String(payload.type)} — RDP routing broken.`
                         );
+                        err.stack = `${err.stack}\nAwaited by:\n${callerStack}`;
+                        reject(err);
                         return;
                     }
                     resolve(p);
                 },
                 onCancel: (reason: string) => {
                     clearTimeout(timer);
-                    reject(
-                        new Error(
-                            `FirefoxRdpClient.request cancelled: to=${to} type=${String(payload.type)} reason=${reason}`,
-                        ),
+                    const err = new Error(
+                        `FirefoxRdpClient.request cancelled: to=${to} type=${String(payload.type)} reason=${reason}`
                     );
+                    err.stack = `${err.stack}\nAwaited by:\n${callerStack}`;
+                    reject(err);
                 },
             };
             const timer = setTimeout(() => {
                 const i = q.indexOf(entry);
                 if (i >= 0) q.splice(i, 1);
-                reject(
-                    new Error(
-                        `FirefoxRdpClient.request timeout: to=${to} type=${String(payload.type)} after ${timeoutMs}ms`,
-                    ),
+                const err = new Error(
+                    `FirefoxRdpClient.request timeout: to=${to} type=${String(payload.type)} after ${timeoutMs}ms`
                 );
+                err.stack = `${err.stack}\nAwaited by:\n${callerStack}`;
+                reject(err);
             }, timeoutMs);
             q.push(entry);
             const body = JSON.stringify({ to, ...payload });
@@ -828,7 +804,7 @@ export class FirefoxRdpClient extends EventEmitter {
             const len = Number.parseInt(lenStr, 10);
             if (!Number.isFinite(len)) {
                 throw new Error(
-                    `FirefoxRdpClient: malformed length prefix "${lenStr}" in RDP stream`,
+                    `FirefoxRdpClient: malformed length prefix "${lenStr}" in RDP stream`
                 );
             }
             if (this.buffer.length - colon - 1 < len) break;
@@ -839,7 +815,7 @@ export class FirefoxRdpClient extends EventEmitter {
                 p = JSON.parse(body) as RdpPacket;
             } catch {
                 throw new Error(
-                    `FirefoxRdpClient: malformed JSON RDP packet: ${body.slice(0, 200)}`,
+                    `FirefoxRdpClient: malformed JSON RDP packet: ${body.slice(0, 200)}`
                 );
             }
             this._route(p);
@@ -853,12 +829,10 @@ export class FirefoxRdpClient extends EventEmitter {
             console.warn('Got a packet with no from', p);
             return;
         }
-        // Greeting is the first packet from root, always. Anything else first
-        // is a protocol violation — surface it rather than silently misroute.
         if (!this._greetingConsumed) {
             if (from !== 'root' || !('applicationType' in p)) {
                 throw new Error(
-                    `FirefoxRdpClient: expected greeting as first packet, got from=${from} type=${String(p.type ?? '')} keys=${Object.keys(p).join(',')}`,
+                    `FirefoxRdpClient: expected greeting as first packet, got from=${from} type=${String(p.type ?? '')} keys=${Object.keys(p).join(',')}`
                 );
             }
             this._greetingConsumed = true;
@@ -877,7 +851,6 @@ export class FirefoxRdpClient extends EventEmitter {
             entry.onPacket(p);
             return;
         }
-        // Event path. Warn on unknown event types so protocol drift surfaces.
         const t = p.type;
         if (!FirefoxRdpClient.KNOWN_EVENT_TYPES.has(t)) {
             console.warn('[rdp] unknown event type (not in KNOWN_EVENT_TYPES allowlist)', {
@@ -897,8 +870,7 @@ class CoalescingRunner<T> {
     private inFlight: Promise<T> | null = null;
     private pending = false;
 
-    constructor(private readonly work: () => Promise<T>) {
-    }
+    constructor(private readonly work: () => Promise<T>) {}
 
     /** All callers triggered during a single in-flight run share the same
      * eventual value — the result of the LAST work() invocation in the
@@ -929,17 +901,12 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     readonly firefoxUserPrefs: Readonly<Record<string, boolean>>;
     readonly rdp: FirefoxRdpClient;
     private readonly swRegistrationPoller = new CoalescingRunner(() =>
-        this._syncRegistrationsPass(),
+        this._syncRegistrationsPass()
     );
 
     private watcherActor: string | null = null;
     private readonly trackedSWs = new Map<string, FirefoxObservedSw>();
 
-    // `stopping` is true while any teardown is active — per-test
-    // (destroyObserverForTest) OR final (stop()). Flipped back to false at the
-    // end of a per-test teardown, UNLESS stop() has already been called, in
-    // which case it stays true. `stopped` is the one-way terminal marker,
-    // used to make stop() idempotent and to pin `stopping` after final teardown.
     private stopping = false;
     private stopped = false;
 
@@ -981,7 +948,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (this.currentTestInfo) {
             throw new Error(
                 `createObserverForTest: previous observer (test=${this.currentTestInfo.testId}) ` +
-                `yet when creating one for test=${testInfo.testId}`,
+                    `yet when creating one for test=${testInfo.testId}`
             );
         }
         const liveSws = this.liveServiceWorkers();
@@ -990,7 +957,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 'Unexpected live sws',
                 testInfo.title,
                 testInfo.testId,
-                this.allServiceWorkers(),
+                this.allServiceWorkers()
             );
         }
         this.currentTestInfo = testInfo;
@@ -1009,7 +976,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     async destroyObserverForTest(
         testInfo: TestInfo,
         context: BrowserContext,
-        timeoutMs = 10_000,
+        timeoutMs = 10_000
     ): Promise<void> {
         try {
             this.stopping = true;
@@ -1018,21 +985,16 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             if (!obs || obs.testId !== testInfo.testId) {
                 console.warn(
                     `destroyObserverForTest: no matching observer for ${testInfo.testId} ` +
-                    `(current=${obs?.testId ?? 'none'})`,
+                        `(current=${obs?.testId ?? 'none'})`
                 );
             }
             const regs = await this.syncRegistrations();
             await allSettledOrLog(
                 regs.map((r) => this.rdp.unregisterServiceWorkerRegistration(r.actor)),
-                '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest',
+                '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest'
             );
             await context.close();
 
-            // Phase 1: poll until Firefox reports zero registrations. Each
-            // syncRegistrations pass runs the retirement loop in
-            // _syncRegistrationsPass, which closes any SW whose uuid is no
-            // longer in a slot. When regs.length === 0, every tracked SW has
-            // been through the retirement path and is in state 'closed'.
             const deadline = Date.now() + timeoutMs;
             let remaining = await this.syncRegistrations();
             while (remaining.length > 0 && Date.now() < deadline) {
@@ -1040,7 +1002,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 remaining = await this.syncRegistrations();
                 await allSettledOrLog(
                     remaining.map((r) => this.rdp.unregisterServiceWorkerRegistration(r.actor)),
-                    '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest',
+                    '[sw-detection:firefox/rdp] unregister failed in destroyObserverForTest'
                 );
             }
             if (remaining.length > 0) {
@@ -1049,7 +1011,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                     testInfo.title,
                     testInfo.testId,
                     remaining,
-                    this.allServiceWorkers(),
+                    this.allServiceWorkers()
                 );
                 for (const sw of this.liveServiceWorkers()) {
                     sw.setState(SwState.Ghost);
@@ -1079,24 +1041,18 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         // Timeout per-SW rather than hang. Already-closed SWs short-circuit.
         await allSettledOrLog(
             livesSws.map((sw) => sw.waitForClose(waitForClosedMs)),
-            '[sw-detection:firefox/rdp] waitForClose failed in tracker.stop',
+            '[sw-detection:firefox/rdp] waitForClose failed in tracker.stop'
         );
 
-        // Teardown is best-effort: the actor may be racing with target-destroyed
-        // (observed empirically — stopListeners sometimes acks in <1ms, sometimes
-        // the ack is swallowed by concurrent target destruction). stopSwConsolePipe
-        // handles the expected race outcomes internally.
         const teardowns: Promise<void>[] = [];
         for (const sw of livesSws) {
             const consoleActor = sw.consoleActor;
             if (!consoleActor) continue;
-            teardowns.push(
-                this.rdp.stopSwConsolePipe(consoleActor, 500, 'teardown stopSwConsolePipe'),
-            );
+            teardowns.push(this.rdp.stopSwConsolePipe(consoleActor));
         }
         await allSettledOrLog(
             teardowns,
-            '[sw-detection:firefox/rdp] stopSwConsolePipe failed in tracker.stop',
+            '[sw-detection:firefox/rdp] stopSwConsolePipe failed in tracker.stop'
         );
 
         if (this.watcherActor) {
@@ -1106,7 +1062,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             } catch (e) {
                 if (
                     !/timeout|cancelled|target destroyed|socket closed/.test(
-                        String((e as Error)?.message ?? e),
+                        String((e as Error)?.message ?? e)
                     )
                 )
                     throw e;
@@ -1128,7 +1084,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (!this.currentTestInfo) {
             throw new Error(
                 'serviceWorkers() called with no current test — tracker has no test to filter by. ' +
-                'Call between createObserverForTest and destroyObserverForTest only.',
+                    'Call between createObserverForTest and destroyObserverForTest only.'
             );
         }
         const t = this.currentTestInfo.testId;
@@ -1154,11 +1110,12 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         const tab = tabs.find((t) => normalize(t.url) === target);
         if (!tab) {
             throw new Error(
-                `sendHardReload: no tab matches "${pageUrl}" in listTabs (found ${tabs.length})`,
+                `sendHardReload: no tab matches "${pageUrl}" in listTabs (found ${tabs.length})`
             );
         }
         const wgActor = await this.rdp.getTabFrameActor(tab.actor);
         await this.rdp.reloadFrame(wgActor);
+        await onPage.waitForEvent('framenavigated');
     }
 
     /** Fetch Gecko's current SW registration list and reconcile against
@@ -1183,16 +1140,11 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (this.currentTestInfo === null && regs.length > 0) {
             console.warn(
                 '[sw-detection:firefox/rdp] between-tests poll saw lingering registrations',
-                regs.map((r) => ({ actor: r.actor, scope: r.scope })),
+                regs.map((r) => ({ actor: r.actor, scope: r.scope }))
             );
         }
 
         const liveUuids = new Set<string>();
-        // Collects reg.start and stopSwConsolePipe promises so the pass drains
-        // them before returning. Previously these were fire-and-forget (`void
-        // X.catch(...)`), which meant their target-available/teardown effects
-        // could land after destroyObserverForTest cleared currentObserver →
-        // TRUE-ORPHAN. Draining here keeps those effects inside the pass.
         const pending: Promise<unknown>[] = [];
         for (const r of regs) {
             const scope = String(r.scope ?? '');
@@ -1203,17 +1155,12 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 ['active', r.activeWorker],
             ];
             for (const [kind, slot] of slots) {
-                // slot is legitimately null when the registration has no SW
-                // in that lifecycle stage (e.g. only active, no installing).
                 if (!slot) continue;
                 const uuid = typeof slot.id === 'string' ? slot.id : '';
                 if (!uuid) {
                     console.warn('[sw-detection] slot present but no id', kind, slot);
                     continue;
                 }
-                // Unconditional _upsertSw: on brand-new it inserts + claims +
-                // fans out; on re-wake it's idempotent (setActor(null) /
-                // setConsoleActor(null) / setTestId(sameId) are all no-ops).
                 const sw = this._upsertSw(uuid, r.url);
                 if (sw) {
                     liveUuids.add(uuid);
@@ -1231,7 +1178,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                         const msg = String((err as Error)?.message ?? err);
                         if (/noSuchActor|socket closed/.test(msg)) return;
                         console.warn('[sw-detection:firefox/rdp] reg.start failed', actor, msg);
-                    }),
+                    })
                 );
             }
         }
@@ -1239,20 +1186,10 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         for (const sw of this.allServiceWorkers()) {
             if (liveUuids.has(sw.uuid)) continue;
             if (sw.isClosed) continue;
-            // uuid is gone from every registration slot → Firefox has retired
-            // this SW. Close NOW — we don't wait for target-destroyed-form
-            // (unreliable, leaks ~29% per the capability probes). If actors
-            // are still around, clean them up ourselves (mirrors what
-            // _onTargetDestroyed would do if it ever arrived).
+            // uuid is gone from every registration slot → Firefox has retired this SW.
             sw.setState(SwState.Redundant);
-            sw.cancel?.();
             if (sw.consoleActor) {
                 const retiredConsoleActor = sw.consoleActor;
-                // Kill any older in-flight requests on this actor first, then
-                // queue the stopListeners fire-and-forget. Its queue entry
-                // outlives this closure: on ack we debugLog (Firefox confirmed
-                // the reap), on cancel we also debugLog. No late "unsolicited
-                // ack" warn, no timeout racing Firefox.
                 this.rdp.rejectQueuedFor(retiredConsoleActor, `retired: ${retiredConsoleActor}`);
                 this.rdp.stopSwConsolePipeAsync(retiredConsoleActor, () => {
                     debugLog('retired SW consoleActor confirmed stopped', {
@@ -1264,18 +1201,13 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 this.rdp.rejectQueuedFor(sw.actor, `retired: ${sw.actor}`);
                 sw.actor = null;
             }
-            sw.cancel = null;
             sw.setState(SwState.Closed);
         }
 
-        // Drain all collected RDP ops before returning. Keeping these inside
-        // the pass guarantees that if syncRegistrations was called from
-        // destroyObserverForTest, every reg.start / stopSwConsolePipe has
-        // completed (success or caught failure) BEFORE we clear currentObserver.
         if (pending.length > 0) {
             await allSettledOrLog(
                 pending,
-                '[sw-detection:firefox/rdp] pending op failed in poll pass',
+                '[sw-detection:firefox/rdp] pending op failed in poll pass'
             );
         }
         return regs;
@@ -1288,14 +1220,11 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             return;
         }
         if (!this.currentTestInfo && !this.trackedSWs.has(parsed.uuid)) {
-            // No observer AND first time we see this uuid — claim fan-out
-            // inside _upsertSw will no-op and the SW will never be surfaced
-            // to a test. Visible for diagnosis.
             console.warn(
                 `[sw-detection pid=${process.pid}] TRUE-ORPHAN uuid=${parsed.uuid} url=${parsed.url}`,
                 this.currentTestInfo?.title,
                 p,
-                this.allServiceWorkers(),
+                this.allServiceWorkers()
             );
         }
         debugLog('target-available-form received', {
@@ -1303,52 +1232,12 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             alreadyTracked: this.trackedSWs.has(parsed.uuid),
             url: parsed.url,
         });
-        // _upsertSw handles brand-new detection, claim, and listener fan-out.
-        // If the sync pass already claimed this SW via the sentinel path,
-        // brandNew === false, and we just fill in the actors.
         const sw = this._upsertSw(parsed.uuid, parsed.url);
         if (sw) {
             sw.setActors(parsed);
             await this._attachConsolePipe(sw);
         }
         void this.syncRegistrations();
-    }
-
-    /** Return {t, actor} iff this packet carries a service_worker target with
-     * an actor. Used by both target-available-form and target-destroyed-form. */
-    private _parseSwTargetHead(p: RdpPacket): { t: Record<string, unknown>; actor: string } | null {
-        const t = (p as { target?: Record<string, unknown> }).target;
-        if (!t) {
-            debugLog('target event with no target field', p);
-            return null;
-        }
-        if (t.targetType !== 'service_worker') return null;
-        const actor = typeof t.actor === 'string' ? t.actor : '';
-        if (!actor) {
-            console.warn('[sw-detection:firefox/rdp] SW target packet missing actor', p);
-            return null;
-        }
-        return { t, actor };
-    }
-
-    private _parseSwTarget(
-        p: RdpPacket,
-    ): { actor: string; consoleActor: string; uuid: string; url: string } | null {
-        const parsed = this._parseSwTargetHead(p);
-        if (!parsed) return null;
-        const { t, actor } = parsed;
-        const consoleActor = typeof t.consoleActor === 'string' ? t.consoleActor : '';
-        const uuid = typeof t.id === 'string' ? t.id : '';
-        const url = typeof t.url === 'string' ? t.url : '';
-        if (!consoleActor || !uuid || !url) {
-            console.warn(
-                '[sw-detection:firefox/rdp] service_worker target-available-form missing required field(s); ' +
-                'the capability spec needs updating against the current Firefox.',
-                { hasConsoleActor: !!consoleActor, hasId: !!uuid, hasUrl: !!url, rawTarget: t },
-            );
-            throw new Error('_onTargetAvailable missing firefox arguments');
-        }
-        return { actor, consoleActor, uuid, url };
     }
 
     /** Upsert a SW into the tracked registry.
@@ -1370,7 +1259,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             if (!this.currentTestInfo) {
                 throw new Error(
                     `_upsertSw: brand-new uuid=${uuid} with no active observer — ` +
-                    `can't attribute to a test (url=${url})`,
+                        `can't attribute to a test (url=${url})`
                 );
             }
             const testId = this.currentTestInfo.testId;
@@ -1382,9 +1271,9 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
         if (sw.isClosed) {
             debugLog(
                 `_upsertSw: re-upsert against closed SW ${uuid} ` +
-                `(url=${sw.url()}, testId=${sw.testId}, ` +
-                `hadActors=${sw.actor !== null || sw.consoleActor !== null}) — ` +
-                `Gecko re-emitted or we cleaned up prematurely.`,
+                    `(url=${sw.url()}, testId=${sw.testId}, ` +
+                    `hadActors=${sw.actor !== null || sw.consoleActor !== null}) — ` +
+                    `Gecko re-emitted or we cleaned up prematurely.`
             );
             return null;
         }
@@ -1395,102 +1284,27 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
     }
 
     // Set up the console subscription + drain cached install-tick messages.
-    // All errors are handled internally — this never throws.
     private async _attachConsolePipe(sw: FirefoxObservedSw): Promise<void> {
         if (this.stopping) {
-            debugLog('_attachConsolePipe: tracker stopping before start', {
-                url: sw.url(),
-                uuid: sw.uuid,
-            });
+            debugLog('_attachConsolePipe: tracker stopping before start', sw);
             return;
         }
-        // One-shot per uuid. target-available-form re-fires per phase
-        // transition; without this guard we'd call getCachedMessages
-        // repeatedly and double-deliver install-tick messages.
-        if (sw.consoleAttachStarted) {
-            debugLog('_attachConsolePipe: already attached', {
-                url: sw.url(),
-                uuid: sw.uuid,
-            });
-            return;
-        }
-        sw.consoleAttachStarted = true;
         const consoleActor = sw.consoleActor!;
-        try {
-            await this._awaitCancellable(sw, this.rdp.startSwConsolePipe(consoleActor));
-        } catch (e) {
-            const msg = String((e as Error)?.message ?? e);
-            if (!/noSuchActor|target destroyed|target canceled/.test(msg)) {
-                console.warn('[sw-detection:firefox/rdp] startListeners failed', {
-                    url: sw.url(),
-                    uuid: sw.uuid,
-                    error: msg,
-                });
-            }
+        if (sw.consoleAttachedTo === consoleActor) {
+            debugLog('_attachConsolePipe: already attached to this actor', sw);
             return;
         }
-        // Canceled by target-destroyed if the worker dies mid-call (Firefox
-        // can hang getCachedMessages silently on a redundant worker — the
-        // cancel hook prevents the wall-clock wait).
-        let cached: SwConsoleMessage[] = [];
-        try {
-            const pkts = await this._awaitCancellable(
-                sw,
-                this.rdp.getCachedSwConsoleMessages(consoleActor),
-            );
-            cached = pkts.map((p) => this._shapeMessage(p));
-        } catch (e) {
-            cached = [{ text: () => 'getCached call error', type: () => 'invalid' }];
-            const msg = String((e as Error)?.message ?? e);
-            if (/noSuchActor|target destroyed|target canceled/.test(msg)) {
-                debugLog('getCachedMessages canceled/dead', {
-                    url: sw.url(),
-                    uuid: sw.uuid,
-                    msg,
-                });
-            } else {
-                console.warn(
-                    '[sw-detection:firefox/rdp] getCachedMessages failed',
-                    {
-                        url: sw.url(),
-                        uuid: sw.uuid,
-                        error: msg,
-                    },
-                    e,
-                );
-            }
-        } finally {
-            sw.startConsole(cached);
+        if (sw.consoleAttachedTo !== null) {
+            debugLog('_attachConsolePipe: consoleActor swapped, re-attaching', sw);
+            this.rdp.stopSwConsolePipeAsync(sw.consoleAttachedTo, () => {});
         }
-    }
-
-    /** Notify observers of a brand-new SW. Close is NOT decided here — poll
-     * owns that. We trigger a poll separately after this call. */
-    // Target can die mid-await. _onTargetDestroyed / poll breaks the wait via
-    // sw.cancel() instead of us waiting for the wall-clock timeout.
-    private _awaitCancellable<T>(sw: FirefoxObservedSw, promise: Promise<T>): Promise<T> {
-        if (!sw.actor) return Promise.reject(new Error('target destroyed'));
-        if (sw.cancel) throw new Error('_awaitCancellable: concurrent wait on same SW');
-        return new Promise<T>((resolve, reject) => {
-            sw.cancel = () => reject(new Error('target canceled'));
-            promise.then(
-                (v) => {
-                    sw.cancel = null;
-                    resolve(v);
-                },
-                (e) => {
-                    sw.cancel = null;
-                    reject(e);
-                },
-            );
-        });
+        sw.consoleAttachedTo = consoleActor;
+        await this.rdp.startSwConsolePipe(consoleActor);
+        const pkts = await this.rdp.getCachedSwConsoleMessages(consoleActor);
+        sw.startConsole(pkts.map((p) => this._shapeMessage(p)));
     }
 
     private _onTargetDestroyed(p: RdpPacket): void {
-        // target-destroyed-form is informational — the uuid-slot disappearance
-        // via syncRegistrations is our source of truth for cleanup. Fire a sync
-        // pass to catch up (if Firefox hasn't already triggered one via
-        // registration-changed) and let the retirement loop do the work.
         const parsed = this._parseSwTargetHead(p);
         if (!parsed) return;
         debugLog('_onTargetDestroyed: deferring to syncRegistrations', p, this.stopping);
@@ -1499,15 +1313,13 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
 
     private _onConsolePacket(p: RdpPacket): void {
         const from = String(p.from ?? '');
-        // Console packets' `from` is the consoleActor. Look up by that field
-        // specifically — no cross-match with currentActor.
         const sw = this.allServiceWorkers().find((s) => s.consoleActor === from) ?? null;
         if (!sw) {
             console.warn(
                 `got a message from ${from} with unknown SW`,
                 p,
                 this.currentTestInfo?.title,
-                this.allServiceWorkers(),
+                this.allServiceWorkers()
             );
             return;
         }
@@ -1517,11 +1329,48 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 p,
                 sw,
                 this.currentTestInfo?.title,
-                this.allServiceWorkers(),
+                this.allServiceWorkers()
             );
             return;
         }
         sw.emitConsole(this._shapeMessage(p));
+    }
+
+    /** Return {t, actor} iff this packet carries a service_worker target with
+     * an actor. Used by both target-available-form and target-destroyed-form. */
+    private _parseSwTargetHead(p: RdpPacket): { t: Record<string, unknown>; actor: string } | null {
+        const t = (p as { target?: Record<string, unknown> }).target;
+        if (!t) {
+            debugLog('target event with no target field', p);
+            return null;
+        }
+        if (t.targetType !== 'service_worker') return null;
+        const actor = typeof t.actor === 'string' ? t.actor : '';
+        if (!actor) {
+            console.warn('[sw-detection:firefox/rdp] SW target packet missing actor', p);
+            return null;
+        }
+        return { t, actor };
+    }
+
+    private _parseSwTarget(
+        p: RdpPacket
+    ): { actor: string; consoleActor: string; uuid: string; url: string } | null {
+        const parsed = this._parseSwTargetHead(p);
+        if (!parsed) return null;
+        const { t, actor } = parsed;
+        const consoleActor = typeof t.consoleActor === 'string' ? t.consoleActor : '';
+        const uuid = typeof t.id === 'string' ? t.id : '';
+        const url = typeof t.url === 'string' ? t.url : '';
+        if (!consoleActor || !uuid || !url) {
+            console.warn(
+                '[sw-detection:firefox/rdp] service_worker target-available-form missing required field(s); ' +
+                    'the capability spec needs updating against the current Firefox.',
+                { hasConsoleActor: !!consoleActor, hasId: !!uuid, hasUrl: !!url, rawTarget: t }
+            );
+            throw new Error('_onTargetAvailable missing firefox arguments');
+        }
+        return { actor, consoleActor, uuid, url };
     }
 
     /** Decode consoleAPICall / pageError into SwConsoleMessage. Live and
@@ -1564,29 +1413,26 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
             | { type: 'BigInt'; text: string }
             | { type: 'longString'; initial: string }
             | {
-            type: 'object';
-            class?: string;
-            displayString?: string;
-            preview?: {
-                kind?: string;
-                items?: RDPArg[];
-                length?: number;
-                nodeName?: string;
-                attributes?: Record<string, string>;
-                name?: string;
-                message?: string;
-                ownProperties?: Record<string, { value?: RDPArg }>;
-                wrappedValue?: RDPArg;
-            };
-        };
+                  type: 'object';
+                  class?: string;
+                  displayString?: string;
+                  preview?: {
+                      kind?: string;
+                      items?: RDPArg[];
+                      length?: number;
+                      nodeName?: string;
+                      attributes?: Record<string, string>;
+                      name?: string;
+                      message?: string;
+                      ownProperties?: Record<string, { value?: RDPArg }>;
+                      wrappedValue?: RDPArg;
+                  };
+              };
         const arg = val as RDPArg;
         if (arg === null) return 'null';
         if (typeof arg === 'string') return nested ? JSON.stringify(arg) : arg;
         if (typeof arg !== 'object') return String(arg);
         switch (arg.type) {
-            // JSON.stringify coerces NaN/Infinity/undefined → null and -0 → 0, so
-            // mirror that when nested (we're rebuilding what wire JSON.stringify
-            // would have produced). Unnested: show the readable grip name.
             case 'null':
                 return 'null';
             case 'undefined':
@@ -1625,7 +1471,7 @@ class FirefoxServiceWorkersTracker implements ServiceWorkersTracker {
                 if (p.ownProperties) {
                     const entries = Object.entries(p.ownProperties).map(
                         ([k, v]) =>
-                            `${JSON.stringify(k)}:${v.value !== undefined ? this._gripToString(v.value, true) : 'null'}`,
+                            `${JSON.stringify(k)}:${v.value !== undefined ? this._gripToString(v.value, true) : 'null'}`
                     );
                     const body = `{${entries.join(',')}}`;
                     return cls === 'Object' ? body : `${cls} ${body}`;

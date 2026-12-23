@@ -29,7 +29,7 @@ function findLibFakeTime(searchDir: string): string | undefined {
     }
 }
 
-// By default both browsers run; set PW_TEST_SKIP_CHROMIUM=1 or PW_TEST_SKIP_FIREFOX=1 to narrow a run.
+// By default, both browsers run; set PW_TEST_SKIP_CHROMIUM=1 or PW_TEST_SKIP_FIREFOX=1 to narrow a run.
 const browsers = [
     {
         name: 'chromium',
@@ -44,58 +44,61 @@ const browsers = [
 ].filter((b) => !b.skip);
 
 const projectsPerEnv = (env: string) =>
-    browsers.flatMap(({ name: browser, device }) => [
-        ...// to slow to run them all the time, they are used to measure automatic cache invalidation.
-        (process.env.RUN_FAKETIME_TESTS
-            ? [
-                  {
-                      name: `fake-time-${env}-${browser}`,
-                      metadata: { env },
-                      testMatch: [`**/*.faketime.ts`],
-                      use: {
-                          ...device,
-                          launchOptions: {
-                              env: {
-                                  ...process.env,
-                                  LD_PRELOAD: findLibFakeTime('/usr/lib'),
-                                  // FAKETIME_UPDATE_TIMESTAMP_FILE: '1',
-                                  // FAKETIME_CACHE_DURATION: '1',
-                                  FAKETIME_DONT_RESET: '1',
-                                  // NO_CACHE is required despite the ~400x slowdown per navigation:
-                                  // Chromium's SW 24h-update check runs in a non-renderer process
-                                  // (browser/storage-partition). FAKETIME_CACHE_DURATION means each
-                                  // process has its own cache window, so setFakeTime can appear to
-                                  // land in the renderer (Date.now() shows the jump) while the
-                                  // SW-update process still sees stale time, silently false-passing
-                                  // or false-failing timing tests. NO_CACHE is the only mode where
-                                  // every process sees the jump at the same moment.
-                                  FAKETIME_NO_CACHE: '1',
-                                  FAKETIME_DONT_FAKE_MONOTONIC: '1',
-                                  FAKETIME_TIMESTAMP_FILE: path.join(
-                                      os.tmpdir(),
-                                      `faketime-${crypto.randomBytes(4).toString('hex')}.txt`
-                                  ),
+    browsers
+        .flatMap(({ name: browser, device }) => [
+            ...// to slow to run them all the time, they are used to measure automatic cache invalidation.
+            (process.env.RUN_FAKETIME_TESTS
+                ? [
+                      {
+                          name: `fake-time-${env}-${browser}`,
+                          metadata: { env },
+                          testMatch: [`**/*.faketime.ts`],
+                          use: {
+                              ...device,
+                              launchOptions: {
+                                  env: {
+                                      ...process.env,
+                                      LD_PRELOAD: findLibFakeTime('/usr/lib'),
+                                      // FAKETIME_UPDATE_TIMESTAMP_FILE: '1',
+                                      // FAKETIME_CACHE_DURATION: '1',
+                                      FAKETIME_DONT_RESET: '1',
+                                      // NO_CACHE is required despite the ~400x slowdown per navigation:
+                                      // Chromium's SW 24h-update check runs in a non-renderer process
+                                      // (browser/storage-partition). FAKETIME_CACHE_DURATION means each
+                                      // process has its own cache window, so setFakeTime can appear to
+                                      // land in the renderer (Date.now() shows the jump) while the
+                                      // SW-update process still sees stale time, silently false-passing
+                                      // or false-failing timing tests. NO_CACHE is the only mode where
+                                      // every process sees the jump at the same moment.
+                                      FAKETIME_NO_CACHE: '1',
+                                      FAKETIME_DONT_FAKE_MONOTONIC: '1',
+                                      FAKETIME_TIMESTAMP_FILE: path.join(
+                                          os.tmpdir(),
+                                          `faketime-${crypto.randomBytes(4).toString('hex')}.txt`
+                                      ),
+                                  },
                               },
                           },
                       },
-                  },
-              ]
-            : []),
-        ...['reporting-test-' + env].map((name) => ({
-            name: `${name}-${browser}`,
-            testMatch: [`${name}/**/*.spec.ts`],
-            use: {
-                ...device,
-            },
-        })),
-        ...['simple-app', 'simple-app-sw-fixed', 'simple-app-sw-capture'].map((name) => ({
-            name: `${name}-${env}-${browser}`,
-            testMatch: [`${name}/**/*.spec.ts`, 'common/**/*.spec.ts'],
-            use: {
-                ...device,
-            },
-        })),
-    ]);
+                  ]
+                : []),
+            ...['reporting-test-' + env].map((name) => ({
+                name: `${name}-${browser}`,
+                testMatch: [`${name}/**/*.spec.ts`],
+                use: {
+                    ...device,
+                },
+            })),
+            ...['simple-app', 'simple-app-sw-fixed', 'simple-app-sw-capture'].map((name) => ({
+                name: `${name}-${env}-${browser}`,
+                testMatch: [`${name}/**/*.spec.ts`, 'common/**/*.spec.ts'],
+                use: {
+                    ...device,
+                },
+            })),
+            // We don't support the capture version on firefox
+        ])
+        .filter((x) => !(x.name.endsWith('firefox') && x.name.includes('capture')));
 
 /**
  * Read environment variables from a file.
@@ -120,7 +123,7 @@ export default defineConfig({
     workers: process.env.CI ? 1 : undefined,
     /* Local: bail after the first failure for a fast debug loop. CI: run
      * everything so the report is complete. Override with `--max-failures=N`. */
-    maxFailures: process.env.CI ? 0 : 1,
+    maxFailures: 0,
     /* Reporter to use. See https://playwright.dev/docs/test-reporters */
     reporter: process.env.CI ? 'html' : 'list',
     /* Shared settings for all the projects below. See https://playwright.dev/docs/api/class-testoptions. */
