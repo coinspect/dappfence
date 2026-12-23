@@ -333,6 +333,7 @@ test.describe('telemetry pipeline', () => {
             /^\[[a-z-]+\] sendLoop: nothing waiting;/,
             /^\[[a-z-]+\] unknown tryToSend result:/,
             /^\[[a-z-]+\] send tick threw:/,
+            /^\[[a-z-]+\] sync\.register failed:/,
             // sw/telemetry/task-manager.js
             /^\[tm\] keepalive released$/,
             /^\[tm\] attach skipped:/,

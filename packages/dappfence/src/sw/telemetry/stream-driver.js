@@ -6,6 +6,9 @@
  * check, keepalive handshake via `taskManager`, and the collection-window
  * tick loop.
  *
+ * Background Sync is registered only after a regular cycle fails (see
+ * `armSyncRetry`), so a healthy stream never schedules sync events.
+ *
  * The spec implements the per-stream side: `canRun()` (resolve + stash the
  * manifest + decide whether the stream is active), `init()` (any per-cycle
  * setup), and `tryToSend(commitWhenDone)` (one iteration of the state
@@ -99,12 +102,6 @@ export function createStreamDriver(spec) {
             }
         }
 
-        try {
-            await logger.withDebugLog(() => swContext.registerSync(SYNC_TAG_TELEMETRY));
-        } catch (err) {
-            logger.warn(`[${name}] sync.register failed:`, err);
-        }
-
         sendScheduled = false;
         try {
             await logger.withDebugLog(() => init());
@@ -145,11 +142,39 @@ export function createStreamDriver(spec) {
         }
     }
 
+    /**
+     * Ask the browser for a Background Sync retry. Called only after a regular
+     * cycle fails: never at cycle start, and never during a sync attempt.
+     * Registering a tag while its sync event is firing makes the browser fire
+     * it again once the event ends, so registering from a sync attempt would
+     * loop. A failed sync attempt instead rejects its waitUntil, and the
+     * browser retries that same registration with its own backoff.
+     *
+     * Failures go to `logger.local`: on browsers without Background Sync
+     * (Firefox, Safari) this throws every time, and shipping that line would
+     * make telemetry send its own noise.
+     */
+    async function armSyncRetry() {
+        try {
+            await swContext.registerSync(SYNC_TAG_TELEMETRY);
+        } catch (err) {
+            logger.local.warn(`[${name}] sync.register failed:`, err);
+        }
+    }
+
+    async function runCycle(isSyncAttempt) {
+        const stillPending = await sendLoop(isSyncAttempt);
+        if (stillPending && !isSyncAttempt) {
+            await armSyncRetry();
+        }
+        return stillPending;
+    }
+
     function scheduleTelemetrySend(isSyncAttempt) {
         sendScheduled = true;
         if (!pendingSendPromise) {
             pendingSendPromise = taskManager.run(() =>
-                sendLoop(isSyncAttempt)
+                runCycle(isSyncAttempt)
                     .then((stillPending) => ({ stillPending, wasSyncAttempt: isSyncAttempt }))
                     .finally(() => {
                         pendingSendPromise = null;
