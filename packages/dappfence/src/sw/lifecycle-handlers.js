@@ -104,7 +104,7 @@ export function createActivateHandler({ swContext, onSecurityViolation, appStore
 /**
  * @param {object} deps
  * @param {object} deps.securityProcessor
- * @returns {(event: SyncEvent) => Promise<void>}
+ * @returns {(event: SyncEvent, callChildHandlers: (event: SyncEvent) => void) => Promise<void>}
  */
 export function createSyncHandler({ securityProcessor }) {
     return async (event, callChildHandlers) => {

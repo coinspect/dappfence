@@ -79,8 +79,12 @@ describe('event stream: Background Sync retry', () => {
             });
             await appStore.verificationResultsStore.add(violation());
 
-            expect(await eventStream.scheduleSyncSend()).toBe(true);
-            expect(swContext.registerSync).toHaveBeenCalledWith(SYNC_TAG_TELEMETRY);
+            // A regular cycle fails and asks the browser for a sync retry.
+            eventStream.scheduleSend();
+            await vi.waitFor(
+                () => expect(swContext.registerSync).toHaveBeenCalledWith(SYNC_TAG_TELEMETRY),
+                { timeout: 5_000 }
+            );
 
             // Chromium fires the registered sync as soon as it sees connectivity,
             // typically well inside the first backoff window.

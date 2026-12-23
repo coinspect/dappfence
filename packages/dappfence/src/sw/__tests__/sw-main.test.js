@@ -82,6 +82,17 @@ describe('initializeServiceWorker', () => {
         expect(mockServices.syncHandler).toHaveBeenCalled();
     });
 
+    it('sync listener passes callChildHandlers so app SW sync tags reach the app', () => {
+        initializeServiceWorker();
+        const syncCallback = mockServices.hookService.addEventListener.mock.calls.find(
+            (c) => c[0] === 'sync'
+        )[1];
+        const event = { tag: 'app-tag', waitUntil: vi.fn() };
+        const callChildHandlers = vi.fn();
+        syncCallback(event, callChildHandlers);
+        expect(mockServices.syncHandler).toHaveBeenCalledWith(event, callChildHandlers);
+    });
+
     it('message listener wraps messageHandler in event.waitUntil', () => {
         initializeServiceWorker();
         const messageCall = mockServices.hookService.addEventListener.mock.calls.find(
