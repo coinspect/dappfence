@@ -118,3 +118,30 @@ describe('log stream: keepalive body quota', () => {
         CYCLE_TIMEOUT_MS
     );
 });
+
+describe('log stream: URL redaction', () => {
+    beforeEach(() => {
+        logger.getPendingLogs();
+    });
+
+    it(
+        'ships messages with query strings and cross-origin paths removed',
+        async () => {
+            const { stream, delivered } = createHarness();
+            logger.log('SKIPPED: http://rpc.example.test/v3/sekret-key');
+            logger.warn('Failed to prepare request: /api/prices?token=sekret-token');
+            logger.log('MATCH: https://app.test/assets/app.js?v=sekret-build');
+
+            expect(await stream.scheduleSyncSend()).toBe(false);
+
+            const messages = delivered.flatMap(({ envelope }) =>
+                envelope.logs.map((l) => l.message)
+            );
+            expect(messages.join('\n')).not.toContain('sekret');
+            expect(messages).toContain('SKIPPED: http://rpc.example.test');
+            expect(messages).toContain('Failed to prepare request: /api/prices');
+            expect(messages).toContain('MATCH: /assets/app.js');
+        },
+        CYCLE_TIMEOUT_MS
+    );
+});

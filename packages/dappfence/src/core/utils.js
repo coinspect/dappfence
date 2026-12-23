@@ -63,6 +63,42 @@ export async function safely(fn, onError) {
     }
 }
 
+/**
+ * Reduce a request URL to what is safe to ship in telemetry logs: the path for
+ * a same-origin URL, the origin alone for a cross-origin one. Query strings,
+ * fragments and cross-origin paths can carry tokens and API keys (e.g. an RPC
+ * URL like `https://rpc.example/v3/<key>`), so they never leave the browser.
+ * @param {string} url
+ * @param {string} base - The SW location href; it defines "same origin".
+ * @returns {string}
+ */
+export function redactUrl(url, base) {
+    try {
+        const parsed = new URL(url, base);
+        return parsed.origin === new URL(base).origin ? parsed.pathname : parsed.origin;
+    } catch {
+        return '<invalid url>';
+    }
+}
+
+const ABSOLUTE_URL = /\bhttps?:\/\/[^\s"'`<>()[\]{},]+/gi;
+// A relative path followed by a query string or fragment, e.g. `/api?token=x`.
+const PATH_WITH_QUERY = /(^|[\s"'`(=:])(\/[^\s"'`<>?#]*)[?#][^\s"'`<>]*/g;
+
+/**
+ * Apply `redactUrl` to every URL inside free text, and strip the query string
+ * and fragment from relative paths. Used where log lines leave the browser, so
+ * no call site has to remember to redact.
+ * @param {string} text
+ * @param {string} base - The SW location href or origin.
+ * @returns {string}
+ */
+export function redactUrlsInText(text, base) {
+    return text
+        .replace(ABSOLUTE_URL, (url) => redactUrl(url, base))
+        .replace(PATH_WITH_QUERY, (_match, lead, path) => lead + path);
+}
+
 export function hasConfigManifest(config) {
     return !!(
         config.manifestUrl &&

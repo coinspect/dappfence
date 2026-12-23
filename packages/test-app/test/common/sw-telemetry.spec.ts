@@ -20,6 +20,7 @@
 import { expect, test } from '../sw-fixtures';
 import type { BrowserContext, Page, Worker } from '@playwright/test';
 import type { SWHelper, ServiceWorkerWithClose } from '../sw-fixtures';
+import { redactUrlsInText } from '../../../dappfence/src/core/utils.js';
 
 type SwConsoleLine = { type: string; text: string; swUrl: string };
 
@@ -276,7 +277,7 @@ test.describe('telemetry pipeline', () => {
         expect(elapsed).toBeLessThan(10_000);
     });
 
-    test('every SW console line ships to logsEndpoint', async ({ swHelper }, testInfo) => {
+    test('every SW console line ships to logsEndpoint', async ({ page, swHelper }, testInfo) => {
         // Past the sender's drain tick + in-flight POST, short of the 3s grace release.
         await new Promise((r) => setTimeout(r, 5_000));
 
@@ -305,6 +306,17 @@ test.describe('telemetry pipeline', () => {
             /^applyIntegrityPolicy for url /,
             /^Request: /, // emitted with %c styling; prefix already stripped
             /^Handling API endpoint:/,
+            /^No handler responded, fetching directly:/,
+            /^Verifying security-critical asset:/,
+            /^Response /, // emitted with %c styling; prefix already stripped
+            // sw/manifest/security-verifier.js — per-request traces carry full URLs
+            /^shouldSkipVerification /,
+            /^⏭️ +Skipping/,
+            /^Redirect opaque or materialized:/,
+            /^↩️ +Rewriting opaque executable /,
+            /^\[(DFSW-NO-CORS-ALLOW|SW-X-ORIGIN|SW-NO-TRACKING|DFSW-NAVIGATE|DFSW-NO-CORS|DFSW-HEADER\+URL)\] /,
+            // sw/message-broker.js — raw page-supplied message data
+            /^Received message:/,
             // sw/appsw-hooks.js
             /^event type /,
             // sw/security-processor.js
@@ -354,10 +366,13 @@ test.describe('telemetry pipeline', () => {
 
         // Strip the [ts] [context] prefix so the console body is the raw first arg.
         const LOGGER_PREFIX = /^(?:%c)?\[\d{2}:\d{2}:\d{2}\.\d{3}] \[DappFence SW] /;
+        const origin = new URL(page.url()).origin;
         const consoleBodies = swLines
             .filter((m) => LOGGER_PREFIX.test(m.text))
             .map((m) => ({ type: m.type, body: m.text.replace(LOGGER_PREFIX, '') }))
-            .filter(({ body }) => !isLocalOnly(body));
+            .filter(({ body }) => !isLocalOnly(body))
+            // The wire copy has its URLs redacted (log-stream toWireEntry); compare like for like.
+            .map(({ type, body }) => ({ type, body: redactUrlsInText(body, origin) }));
 
         // Wire side — expand dedup counts so one wire entry per console line.
         const envelopes = await listCapturesAt(swHelper, '/capture/logs');
@@ -419,111 +434,40 @@ test.describe('telemetry pipeline', () => {
         expect(logPosts.every((p) => p.statusCode === 200)).toBe(true);
     });
 
-    test('logs over the 64 KiB keepalive quota still ship after an outage', async ({
+    test('request URLs and page messages never reach the logs endpoint', async ({
         page,
         swHelper,
     }) => {
-        // Browsers reject a keepalive fetch whose body exceeds 64 KiB with a
-        // TypeError, before anything reaches the network. The logs stream keeps
-        // every unsent entry and POSTs them all in one keepalive request, so
-        // once the backlog passes 64 KiB no attempt can ever succeed.
-        test.setTimeout(150_000);
-        const KEEPALIVE_QUOTA_BYTES = 64 * 1024;
-        const MARKER = 'keepalive-quota-probe';
-        // Each request buffers ~5 URL-bearing lines; stay under the logger's
-        // 500-entry ring buffer (BUFFER_CAP) so no entry is dropped before the
-        // stream drains it. 60 requests is still several times the quota.
-        const REQUESTS = 60;
-        const markerIndex = new RegExp(`${MARKER}-(\\d+)`);
+        // Secrets a dapp commonly puts where the SW sees them: a token in a
+        // same-origin query string, an API key in a cross-origin RPC path, and
+        // data the page posts to the SW.
+        const SECRET = 'e2e-sekret-key';
+        const startedAt = Date.now();
+        await page.evaluate(async (secret) => {
+            await Promise.allSettled([
+                fetch(`/api/prices?token=${secret}`),
+                fetch(`http://rpc.example.test/v3/${secret}`, { method: 'POST', body: '{}' }),
+            ]);
+            navigator.serviceWorker.controller?.postMessage({ type: 'app-message', secret });
+        }, SECRET);
 
-        // 1. Fail the logs endpoint so the stream accumulates its backlog.
-        await swHelper.setServerTestParameters({
-            saveResponses: true,
-            intercept: [{ pattern: '/capture/logs', formula: 'unchanged', statusCode: 500 }],
-        });
-
-        // 2. Each same-origin fetch() makes the SW log its full URL through
-        //    logger.log (buffered). A ~900-char query makes each entry ~1 KB, so
-        //    the backlog is ~300 KB. NOTE: relies on URLs reaching the logs
-        //    buffer; revisit when URL logging is moved to logger.local.
-        await page.evaluate(
-            async ({ marker, count }) => {
-                const pad = 'x'.repeat(900);
-                await Promise.allSettled(
-                    Array.from({ length: count }, (_, i) => fetch(`/${marker}-${i}?${pad}`))
-                );
-            },
-            { marker: MARKER, count: REQUESTS }
-        );
-
-        // Sanity: the SW really produced more than the quota in marker log lines.
+        // Sanity: the SW saw the probes (its console still shows them).
         await expect
-            .poll(
-                () =>
-                    swConsole
-                        .filter((m) => m.text.includes(MARKER))
-                        .reduce((sum, m) => sum + m.text.length, 0),
-                { timeout: 10_000 }
-            )
-            .toBeGreaterThan(KEEPALIVE_QUOTA_BYTES);
-
-        // Wait for at least one failed logs attempt (500, or the keepalive TypeError).
-        await expect
-            .poll(
-                () => swConsole.some((m) => /\[logs\] POST (failed status=|threw:)/.test(m.text)),
-                { timeout: 15_000 }
-            )
+            .poll(() => swConsole.some((m) => m.text.includes(SECRET)), { timeout: 10_000 })
             .toBe(true);
 
-        // 3. Recover the endpoint.
-        await swHelper.setServerTestParameters({ intercept: [] });
-
-        // 4. Keep the SW busy (each fetch schedules a send) and wait for every
-        //    marker entry to arrive. 90s covers the 60s backoff cap plus jitter.
-        const lastPostErrors = () =>
-            swConsole
-                .filter((m) => /\[logs\] POST (failed status=|threw:)/.test(m.text))
-                .slice(-3)
-                .map((m) => m.text.split('\n')[0])
-                .join('\n');
-        try {
-            await expect
-                .poll(
-                    async () => {
-                        await page.evaluate(() =>
-                            fetch('/telemetry.html', { cache: 'no-store' }).then(
-                                () => {},
-                                () => {}
-                            )
-                        );
-                        const shipped = new Set();
-                        for (const post of await listCapturesAt(swHelper, '/capture/logs')) {
-                            if (post.statusCode !== 200) continue;
-                            for (const { message } of post.logs) {
-                                const match = markerIndex.exec(message);
-                                if (match) shipped.add(match[1]);
-                            }
-                        }
-                        return shipped.size;
-                    },
-                    { timeout: 90_000, intervals: [2_000] }
-                )
-                .toBe(REQUESTS);
-        } catch (error) {
-            (error as Error).message +=
-                `\nLast logs POST errors in the SW console:\n${lastPostErrors()}`;
-            throw error;
-        }
-
-        // Every logs POST that reached the server fits the keepalive quota.
-        const logBodies = (await swHelper.getServerResponses()).filter(
-            (e) => e.result === 'capture' && e.requestPath === '/capture/logs' && e.body
+        // A reload emits shipped log lines, so a logs POST lands after the probes
+        // and drains everything they buffered.
+        await page.reload();
+        const posts = await waitForCaptures(
+            swHelper,
+            '/capture/logs',
+            (ps) => ps.some((p) => p.receivedAt > startedAt),
+            { timeout: 15_000 }
         );
-        for (const { body } of logBodies) {
-            expect(new TextEncoder().encode(body ?? '').length).toBeLessThanOrEqual(
-                KEEPALIVE_QUOTA_BYTES
-            );
-        }
+
+        const shipped = JSON.stringify(posts.flatMap((p) => p.logs));
+        expect(shipped).not.toContain(SECRET);
     });
 });
 

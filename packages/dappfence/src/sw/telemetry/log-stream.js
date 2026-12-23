@@ -1,5 +1,6 @@
 import { createStreamDriver } from './stream-driver.js';
 import { createLogger } from '../../core/logger.js';
+import { redactUrlsInText } from '../../core/utils.js';
 
 /** @typedef {import('./stream-driver.js').TryToSendResult} TryToSendResult */
 
@@ -56,14 +57,19 @@ function formatArgs(args) {
  * Translate a logger buffer entry (`{ts, level, args, count?}`) to the Worker
  * sanitizer's expected shape (`{ts, level, message, occurrenceCount?}`). The
  * Worker drops `occurrenceCount` when <= 1, so we omit it unless dedup fired.
+ *
+ * URLs in the message are redacted here, the single point where log lines
+ * leave the browser: query strings and cross-origin paths can carry tokens
+ * and API keys, and any `logger.*` call site may include one.
  * @param {{ts: number, level: string, args: unknown[], count?: number}} entry
+ * @param {string} origin - The SW origin; defines which URLs are same-origin.
  * @returns {{ts: number, level: string, message: string, occurrenceCount?: number}}
  */
-function toWireEntry(entry) {
+function toWireEntry(entry, origin) {
     const wire = {
         ts: entry.ts,
         level: entry.level,
-        message: formatArgs(entry.args),
+        message: redactUrlsInText(formatArgs(entry.args), origin),
     };
     if (entry.count !== undefined) {
         wire.occurrenceCount = entry.count;
@@ -182,7 +188,8 @@ export function createLogStream({ swContext, appStore, manifestService, taskMana
     async function tryToSend(commitWhenDone) {
         const freshLogs = logger.getPendingLogs();
         if (freshLogs.length > 0) {
-            pendingLogs = pendingLogs.concat(freshLogs.map(toWireEntry));
+            const origin = swContext.getLocationOrigin();
+            pendingLogs = pendingLogs.concat(freshLogs.map((e) => toWireEntry(e, origin)));
         }
 
         if (pendingLogs.length > MAX_PENDING_LOGS) {
