@@ -145,6 +145,16 @@ document.addEventListener('DOMContentLoaded', () => {
             log.error('Service worker failed to become ready:', error);
             const output = document.getElementById('output');
             if (output) {
+                // Buttons rendered via innerHTML wire their click handler with
+                // addEventListener, never an inline onclick=. The manifest's
+                // script-src-attr hashes are extracted by an HTML-only scanner
+                // at build time, which cannot see handlers authored inside JS
+                // template literals here. Any inline onclick= in this file
+                // would be blocked by CSP at execute-time (silently in
+                // chromium, loudly in firefox — see
+                // test/common/sw-csp.spec.ts "page loads without CSP
+                // violations"). The pattern is replicated at every dynamic
+                // button render below.
                 output.innerHTML = `
                 <div class="alert alert--warn">
                     <div class="alert__body">

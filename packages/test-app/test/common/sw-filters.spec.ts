@@ -101,11 +101,10 @@ test.describe('filter rules', () => {
                 contentType: 'application/javascript',
             },
         ]);
-        const [cdpResponse] = await Promise.all([
-            page.waitForResponse('**/.netlify/scripts/cdp'),
-            page.reload(),
-        ]);
+        const cdpResponsePromise = page.waitForResponse('**/.netlify/scripts/cdp');
+        await page.reload();
         await expect(page).toHaveTitle('DappFence - Manifest Mode Example');
+        const cdpResponse = await cdpResponsePromise;
         const body = await cdpResponse.text();
         expect(body).toBe('/* replaced by dappfence */');
     });

@@ -4,7 +4,7 @@ import {
     createBlockResponse,
     createRedirectResponse,
     createSecurityPageResponse,
-    injectResponseHeaders,
+    materializeResponse,
 } from '../response.js';
 
 // `isFeatureEnabled` reads the Vite-injected `__FEATURES__` define, which
@@ -302,26 +302,35 @@ describe('createBlockResponse edge cases', () => {
     });
 });
 
-describe('injectResponseHeaders', () => {
-    // injectResponseHeaders is a simple applier now — it wraps the response
-    // with the given Headers wholesale. Trust-model decisions (which origin
-    // headers to strip / preserve, which SW-derived to set) live in the
-    // caller (currently manifest/csp.js § buildCspHeader). Tests here just
-    // verify the plumbing.
+describe('materializeResponse', () => {
+    // materializeResponse rewraps a Response's body stream into a fresh
+    // Response, optionally substituting the headers. When headers are
+    // substituted, trust-model decisions (which origin headers to strip /
+    // preserve, which SW-derived to set) live in the caller (currently
+    // manifest/csp.js § buildCspHeader). When omitted, the response's own
+    // headers carry over and the point is to drop `url` / `redirected` for
+    // the Firefox SW-channel URL-mismatch workaround (see response.js).
     function makeResponse(headers = {}, status = 200) {
         return new Response('body', { status, headers });
     }
 
     it('applies the given headers to the returned response', () => {
         const base = makeResponse();
-        const result = injectResponseHeaders(base, { 'X-Custom': 'value' });
+        const result = materializeResponse(base, { 'X-Custom': 'value' });
         expect(result.headers.get('X-Custom')).toBe('value');
+    });
+
+    it('defaults to the original headers when none are passed', () => {
+        const base = makeResponse({ 'Content-Type': 'text/html', 'X-From-Origin': '1' });
+        const result = materializeResponse(base);
+        expect(result.headers.get('Content-Type')).toBe('text/html');
+        expect(result.headers.get('X-From-Origin')).toBe('1');
     });
 
     it('accepts a Headers instance as well as a plain object', () => {
         const base = makeResponse();
         const headers = new Headers({ 'X-Custom': 'via-headers' });
-        const result = injectResponseHeaders(base, headers);
+        const result = materializeResponse(base, headers);
         expect(result.headers.get('X-Custom')).toBe('via-headers');
     });
 
@@ -330,7 +339,7 @@ describe('injectResponseHeaders', () => {
         // responsible for constructing the full desired Headers (e.g. by
         // copying from response.headers first, as buildCspHeader does).
         const base = makeResponse({ 'Content-Type': 'text/html' });
-        const result = injectResponseHeaders(base, { 'X-Custom': 'added' });
+        const result = materializeResponse(base, { 'X-Custom': 'added' });
         expect(result.headers.get('Content-Type')).toBeNull();
         expect(result.headers.get('X-Custom')).toBe('added');
     });
@@ -339,14 +348,14 @@ describe('injectResponseHeaders', () => {
         const base = makeResponse({ 'Content-Type': 'text/html' });
         const headers = new Headers(base.headers);
         headers.set('X-Custom', 'added');
-        const result = injectResponseHeaders(base, headers);
+        const result = materializeResponse(base, headers);
         expect(result.headers.get('Content-Type')).toBe('text/html');
         expect(result.headers.get('X-Custom')).toBe('added');
     });
 
     it('preserves status and statusText from the original response', () => {
         const base = new Response('body', { status: 404, statusText: 'Not Found' });
-        const result = injectResponseHeaders(base, { 'X-Custom': 'v' });
+        const result = materializeResponse(base, { 'X-Custom': 'v' });
         expect(result.status).toBe(404);
         expect(result.statusText).toBe('Not Found');
     });

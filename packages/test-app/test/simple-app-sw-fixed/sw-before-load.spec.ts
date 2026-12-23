@@ -31,7 +31,6 @@ import { expect, test } from '../sw-fixtures'; // WE USE FIXTURES!!!!
 
 test('should register a single service worker, no automatic child SW capture', async ({
     page,
-    context,
     swHelper,
 }) => {
     // Service worker lifecycle verification:
@@ -65,7 +64,9 @@ test('should register a single service worker, no automatic child SW capture', a
     expect(urls2[0]).toContain('/dappfence.js');
     expect(urls2[0]).toContain('appSW=sw_app.js');
 
-    const url22 = context.serviceWorkers().map((sw) => sw.url());
+    // context.serviceWorkers() is chromium-only in Playwright; use the
+    // swHelper abstraction that reads from our cross-browser SwObserver.
+    const url22 = swHelper.getServiceWorkers().map((sw) => sw.url());
     expect(url22.length).toBe(1);
     expect(url22[0]).toContain('/dappfence.js');
     expect(url22[0]).toContain('appSW=sw_app.js');

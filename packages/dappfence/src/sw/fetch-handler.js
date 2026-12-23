@@ -7,7 +7,7 @@ import {
     createBlockResponse,
     createRedirectResponse,
     createRewriteResponse,
-    injectResponseHeaders,
+    materializeResponse,
 } from './response.js';
 import { createLogger } from '../core/logger.js';
 import { API_PREFIX, MODE, VERIFICATION_STATUS } from '../core/constants.js';
@@ -101,8 +101,10 @@ export function createSecurityFetchHandler({
             }
             return createBlockResponse(request, locationHref);
         }
-        if (verificationResult.headers) {
-            return injectResponseHeaders(response, verificationResult.headers);
+        // Materialize when the verifier substitutes headers, or when the
+        // response carries an SW-consumed redirect (see materializeResponse).
+        if (verificationResult.headers || response.redirected) {
+            return materializeResponse(response, verificationResult.headers || response.headers);
         }
         return response;
     }

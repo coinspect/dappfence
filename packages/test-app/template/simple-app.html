@@ -598,12 +598,13 @@
         <script src="/sw_register.js"></script>
         <!-- /IF -->
 
-        <!-- External JS for testing (with known SRI hash) -->
-        <script
-            src="http://code.jquery.com/jquery-3.7.1.min.js"
-            integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo="
-            crossorigin="anonymous"
-        ></script>
+        <!-- External JS for e2e tamper tests. SRI intentionally OMITTED: with integrity=… set,
+             Firefox's spec-compliant FetchEvent.request.integrity makes the SW's passthrough
+             fetch() self-reject before DappFence can check, while Chrome's crbug.com/850825 leaves
+             it empty and the body flows through — DappFence warning only fires on Chrome.
+             Dedicated SRI capability tests tracked separately.
+             Refs: https://crbug.com/850825 , https://github.com/whatwg/fetch/issues/583 -->
+        <script src="http://code.jquery.com/jquery-3.7.1.min.js" crossorigin="anonymous"></script>
         <!-- No-cors external script: no crossorigin attribute → mode=no-cors → SW upgrades to cors+omit -->
         <script src="http://external-cdn.com/no-cors-test.js"></script>
     </head>

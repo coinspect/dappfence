@@ -17,9 +17,10 @@
  * the SW stays alive under persistent send failures, both with foreground
  * activity and with the tab navigated away. No tight assertions on duration.
  */
+import type { ServiceWorkerWithClose, SWHelper } from '../sw-fixtures';
 import { expect, test } from '../sw-fixtures';
-import type { BrowserContext, Page, Worker } from '@playwright/test';
-import type { SWHelper, ServiceWorkerWithClose } from '../sw-fixtures';
+import { ObservedServiceWorker } from '../sw-detection';
+import { Page } from '@playwright/test';
 
 type SwConsoleLine = { type: string; text: string; swUrl: string };
 
@@ -28,12 +29,14 @@ type SwConsoleLine = { type: string; text: string; swUrl: string };
 // so install-time logs land in the buffer. `swUrl` tags which SW emitted the
 // line: in capture tests two SWs coexist briefly and one dies, so callers
 // must filter to the surviving SW before comparing against the wire.
-function captureSwConsole(ctx: BrowserContext): SwConsoleLine[] {
+function captureSwConsole(swHelper: SWHelper): SwConsoleLine[] {
+    const ctx = swHelper.getSwObserver();
     const lines: SwConsoleLine[] = [];
-    const attach = (sw: Worker) =>
+    const attach = (sw: ObservedServiceWorker) => {
         sw.on('console', (msg) =>
             lines.push({ type: msg.type(), text: msg.text(), swUrl: sw.url() })
         );
+    };
     ctx.serviceWorkers().forEach(attach);
     ctx.on('serviceworker', attach);
     return lines;
@@ -194,8 +197,8 @@ async function listCapturesAt(swHelper: SWHelper, endpointPath) {
 test.describe('telemetry pipeline', () => {
     let swConsole: SwConsoleLine[];
 
-    test.beforeEach(async ({ page, context, swHelper }) => {
-        swConsole = captureSwConsole(context);
+    test.beforeEach(async ({ page, swHelper }) => {
+        swConsole = captureSwConsole(swHelper);
         await swHelper.setServerTestParameters({ saveResponses: true });
         await page.goto('/telemetry.html');
         await expect(page).toHaveTitle('DappFence - Manifest Mode Example');

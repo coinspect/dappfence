@@ -20,7 +20,14 @@ import { expect, showAdvancedMode, test } from '../sw-fixtures';
 
 test.use({
     locale: 'es-AR',
-    launchOptions: { env: { ...process.env, LANGUAGE: 'es-AR', LANG: 'es_AR.UTF-8' } },
+    launchOptions: {
+        env: { ...process.env, LANGUAGE: 'es-AR', LANG: 'es_AR.UTF-8' },
+        // Firefox's service worker reads navigator.language / navigator.languages from
+        // the intl.accept_languages pref, not from LANGUAGE/LANG env vars the way
+        // Chromium does on Linux. Without this the warning page the SW renders falls
+        // back to English even though `locale` emulates es-AR for the page.
+        firefoxUserPrefs: { 'intl.accept_languages': 'es-AR, es;q=0.9, en;q=0.1' },
+    },
 });
 
 test.describe('signed text overrides', () => {

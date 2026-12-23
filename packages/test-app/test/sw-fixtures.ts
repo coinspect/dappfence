@@ -1,4 +1,3 @@
-import { expect, test as base } from '@playwright/test';
 import type {
     APIRequestContext,
     Browser,
@@ -10,9 +9,15 @@ import type {
     TestInfo,
     Worker,
 } from '@playwright/test';
-import type { PageFunction } from 'playwright-core/types/structs';
+import { expect, test as base } from '@playwright/test';
 import * as fs from 'node:fs';
 import * as crypto from 'node:crypto';
+import {
+    createServiceWorkersTracker,
+    type ObservedServiceWorker,
+    type ServiceWorkersTracker,
+    SwObserver,
+} from './sw-detection';
 
 declare global {
     interface Window {
@@ -33,7 +38,6 @@ declare module '@playwright/test' {
 
 export type ServiceWorkerWithClose = {
     url: () => string;
-    evaluate<R, Arg>(pageFunction: PageFunction<Arg, R>, arg?: Arg): Promise<R>;
     waitUntilClosed: (timeout?: number) => Promise<ServiceWorkerWithClose>;
     closed: boolean;
 };
@@ -92,8 +96,16 @@ export type SWHelper = {
     storageGet: (onPage: Page, key: string) => Promise<string>;
     sendHardReload: (onPage?: Page) => Promise<void>;
     waitForServiceWorkers: (length: number) => Promise<ServiceWorkerWithClose[]>;
+    /**
+     * Snapshot of currently-known SWs. Browser-agnostic replacement for
+     * `context.serviceWorkers()`, which Playwright documents as Chromium-only
+     * — on Firefox that call always returns []. Backed by our SwObserver,
+     * so it works identically on both engines.
+     */
+    getSwObserver: () => SwObserver;
+    getServiceWorkers: () => ServiceWorkerWithClose[];
+    getAllServiceWorkers: () => ObservedServiceWorker[]; // only for debuggign
     consoleLogRegistration(registration: ServiceWorkerRegistration): void;
-    getServiceWorkerState(serviceWorker: ServiceWorkerWithClose): Promise<string>;
     waitForServiceWorkerActivation: (onPage?: Page) => Promise<string>;
     waitForServiceWorkerMessage: (msg: string) => Promise<{ worker: Worker; msg: ConsoleMessage }>;
     interceptAndModifyPageContent: {
@@ -136,6 +148,28 @@ export async function removeSiteLock(page: Page) {
     await page.getByRole('button', { name: 'Remove Site Lock' }).click();
 }
 
+/**
+ * Emit a `[fixture]` lifecycle log line when FIXTURE_LIFECYCLE_DEBUG=1.
+ * Centralises the env-var check and prefix so callers don't repeat
+ * `if (process.env.FIXTURE_LIFECYCLE_DEBUG) { console.log(...) }` everywhere.
+ * No-op when the env var is unset — the function returns immediately.
+ */
+function debugLifecycleLog(message: string): void {
+    if (!process.env.FIXTURE_LIFECYCLE_DEBUG) return;
+    console.log(`[fixture] ${message}`);
+}
+
+function projectToAppName(projectName: string): string {
+    const match = projectName.match(/^(.+)-(chromium|firefox)$/);
+    if (!match) {
+        throw new Error(
+            `Unexpected Playwright project name "${projectName}": expected a "-chromium" or "-firefox" suffix. ` +
+                `If you added a new browser to playwright.config.ts, update projectToAppName to accept it.`
+        );
+    }
+    return match[1];
+}
+
 export function formatRequestLogMessage(r: Request) {
     const redirected = r.redirectedFrom();
 
@@ -156,6 +190,7 @@ export function formatRequestLogMessage(r: Request) {
         r.url(),
     ];
 }
+
 function initScript({ page_key, sw_url }) {
     console.log(`${page_key} init script for page ${window.location.href} ${sw_url}`);
     // Sometimes we are too early, and we get an empty registration, so we loop over and wait (only use it for debug)
@@ -244,33 +279,43 @@ async function swHelper(
     use: (arg0: SWHelper) => Promise<void>,
     testInfo: TestInfo
 ) {
-    const { fakeTimeFile, isValidFakeTimeLib } = browser;
+    const { fakeTimeFile, isValidFakeTimeLib, serviceWorkersTracker } = browser as Browser & {
+        fakeTimeFile?: string;
+        isValidFakeTimeLib?: boolean;
+        serviceWorkersTracker: ServiceWorkersTracker;
+    };
     const shortTestId = testInfo.testId.slice(-5);
-    const swList = [];
+    const swList: ServiceWorkerWithClose[] = [];
     const resolvers = [];
     const messageResolvers = [];
 
     let consoleLogDebug = false;
     // Custom HTTP headers injected into all requests to control server-side versioning and test identification
     let testParametersCache: ServerTestParameters = {};
-    context.on('serviceworker', (s: Worker) => {
-        s.on('console', (msg: ConsoleMessage) => {
+    const swObserver = serviceWorkersTracker.createObserverForTest(testInfo, context);
+    swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
+        s.on('console', (msg) => {
             for (const r of messageResolvers) {
-                if (msg.text().includes(r.msg)) {
+                if (!r.done && msg.text().includes(r.msg)) {
                     r.done = true;
-                    r.resolve({ worker: s, msg });
+                    r.resolve({
+                        worker: {
+                            url: () => s.url(),
+                        } as unknown as Worker,
+                        msg: {
+                            text: () => msg.text(),
+                            type: () => msg.type(),
+                        } as unknown as ConsoleMessage,
+                    });
                 }
             }
         });
         const swWithClose: ServiceWorkerWithClose = {
             url: () => s.url(),
-            evaluate: (pageFunction, arg) => s.evaluate(pageFunction, arg),
             closed: false,
             waitUntilClosed: async (timeout = 30000) => {
-                if (swWithClose.closed) {
-                    return swWithClose;
-                }
-                await s.waitForEvent('close', { timeout });
+                if (swWithClose.closed) return swWithClose;
+                await s.waitForClose(timeout);
                 swWithClose.closed = true;
                 return swWithClose;
             },
@@ -280,7 +325,7 @@ async function swHelper(
         });
         swList.push(swWithClose);
         for (const r of resolvers) {
-            if (swList.length >= r.desiredLength) {
+            if (!r.done && swList.length >= r.desiredLength) {
                 r.done = true;
                 r.resolve([...swList]);
             }
@@ -328,28 +373,7 @@ async function swHelper(
                 registration.active ? registration.active.scriptURL : ' is null'
             );
         },
-        getServiceWorkerState: async (serviceWorker: ServiceWorkerWithClose) => {
-            return await serviceWorker.evaluate(() => {
-                // @ts-expect-error: TypeScript doesn't recognize 'registration' on ServiceWorkerGlobalScope
-                const registration = self.registration;
-                if (!registration) {
-                    throw new Error('No registration found');
-                }
-                swHelper.consoleLogRegistration(registration);
-                const serviceWorker =
-                    registration.active || registration.waiting || registration.installing;
-                if (!serviceWorker) {
-                    throw new Error('No service worker found');
-                }
-                return serviceWorker.state;
-            });
-        },
-        sendHardReload: async (onPage: Page = page) => {
-            // Send a hard/force refresh
-            const client = await onPage.context().newCDPSession(onPage);
-            await client.send('Page.reload', { ignoreCache: true });
-            await client.detach();
-        },
+        sendHardReload: (onPage: Page = page) => swObserver.sendHardReload(onPage),
         waitForServiceWorkers: async (desiredLength: number): Promise<ServiceWorkerWithClose[]> => {
             if (swList.length >= desiredLength) {
                 return Promise.resolve([...swList]);
@@ -358,6 +382,9 @@ async function swHelper(
                 resolvers.push({ desiredLength, resolve, reject })
             );
         },
+        getSwObserver: () => swObserver,
+        getServiceWorkers: () => [...swList],
+        getAllServiceWorkers: () => swObserver.getAllServiceWorkers(),
         waitForServiceWorkerMessage: async (
             msg: string
         ): Promise<{ worker: Worker; msg: ConsoleMessage }> => {
@@ -402,15 +429,17 @@ async function swHelper(
         playwrightDebug: (onPage = page) => {
             const DEBUG_KEY = '------->';
             const SCRIPT_DEBUG_KEY = 'script debug --->';
+
             function log(...args: unknown[]) {
                 console.log(shortTestId, DEBUG_KEY, ...args);
             }
+
             context.on('request', (r) => log('Request intercepted', ...formatRequestLogMessage(r)));
-            context.on('serviceworker', (s) => {
+            swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
                 log(`SW detected: ${s.url()}`);
                 log(
                     'current service workers',
-                    context.serviceWorkers().map((sw) => sw.url())
+                    swObserver.serviceWorkers().map((sw) => sw.url())
                 );
             });
             context.on('page', (p) => {
@@ -434,9 +463,9 @@ async function swHelper(
             onPage.on('console', (msg: ConsoleMessage) => {
                 console.log(shortTestId, msg);
             });
-            context.on('serviceworker', (s: Worker) => {
-                s.on('console', (msg: ConsoleMessage) => {
-                    console.log(shortTestId, `---> SW ${msg.type()}:`, msg);
+            swObserver.on('serviceworker', (s: ObservedServiceWorker) => {
+                s.on('console', (msg) => {
+                    console.log(shortTestId, `---> SW ${msg.type()}:`, msg.text());
                 });
             });
         },
@@ -477,16 +506,15 @@ async function swHelper(
         },
         async setVersion(version: string, projectName: string) {
             await swHelper.setServerTestParameters({
-                appName: projectName || testInfo.project.name,
+                appName: projectName || projectToAppName(testInfo.project.name),
                 appVersion: version || 'latest',
             });
         },
         setServerTestParameters: async (testParameters?: ServerTestParameters) => {
             testParametersCache = { ...testParametersCache, ...testParameters };
-            const u = new URL(baseURL ?? 'http://localhost');
-            u.pathname = '/api/test-config';
+            const u = new URL('/api/test-config', baseURL);
             if (testParameters?.port) {
-                const basePort = parseInt(new URL(baseURL ?? 'http://localhost:3333').port) || 3333;
+                const basePort = parseInt(new URL(baseURL).port) || 3333;
                 const minPort = basePort + (testInfo.config.workers ?? 1);
                 if (testParameters.port <= minPort) {
                     throw new Error(
@@ -499,22 +527,21 @@ async function swHelper(
                 data: {
                     testId: testInfo.testId,
                     testTitle: testInfo.title,
-                    appName: testInfo.project.name,
+                    appName: projectToAppName(testInfo.project.name),
                     appVersion: 'latest',
                     ...testParametersCache,
                 },
             });
         },
         clearServerTestParameters: async (port: number) => {
-            const basePort = parseInt(new URL(baseURL ?? 'http://localhost:3333').port) || 3333;
+            const basePort = parseInt(new URL(baseURL).port) || 3333;
             const minPort = basePort + (testInfo.config.workers ?? 1);
             if (port <= minPort) {
                 throw new Error(
                     `clearServerTestParameters: port ${port} must be > ${minPort} to avoid clobbering per-worker server state`
                 );
             }
-            const u = new URL(baseURL ?? 'http://localhost');
-            u.pathname = '/api/test-clear';
+            const u = new URL('/api/test-clear', baseURL);
             u.port = String(port);
             await request.delete(u.toString());
         },
@@ -568,8 +595,22 @@ async function swHelper(
     // Playwright disables the cache when we use context.route, see:https://github.com/microsoft/playwright/issues/7220
     // https://developer.chrome.com/docs/devtools/overrides: "Cache is disabled when Local overrides are enabled."
     await swHelper.setServerTestParameters();
+    debugLifecycleLog(
+        `swHelper ENTER  worker=${testInfo.workerIndex} test=${shortTestId} title="${testInfo.title.slice(0, 60)}"`
+    );
+
     await use(swHelper);
+
+    debugLifecycleLog(
+        `swHelper EXIT   worker=${testInfo.workerIndex} test=${shortTestId} title="${testInfo.title.slice(0, 60)}"`
+    );
     await request.delete('/api/test-clear');
+    // Tracker owns both unregister (Firefox RDP, pre-close) AND the context
+    // close itself. This ordering preempts Firefox's post-close SW respawn
+    // behavior. Chromium's impl just closes the context (no RDP coordination).
+    debugLifecycleLog(`swObserver.stop() BEGIN worker=${testInfo.workerIndex} test=${shortTestId}`);
+    await serviceWorkersTracker.destroyObserverForTest(testInfo, context);
+    debugLifecycleLog(`swObserver.stop() DONE  worker=${testInfo.workerIndex} test=${shortTestId}`);
 
     // Teardown logic, resolve all my promises just in case.
     for (const r of resolvers) {
@@ -604,7 +645,7 @@ export const test = base.extend<SWFixtures, { browser: Browser }>({
         await use(newBaseUrl.toString());
     },
     browser: [
-        async ({ playwright, browserName, launchOptions }, use) => {
+        async ({ playwright, browserName, launchOptions }, use, workerInfo) => {
             const launchOptionsEnv = launchOptions && launchOptions.env;
 
             const fakeTimeLib = launchOptionsEnv && launchOptionsEnv.LD_PRELOAD;
@@ -616,14 +657,40 @@ export const test = base.extend<SWFixtures, { browser: Browser }>({
                 await writeAndSync(fakeTimeFile, '+0');
             }
 
-            const browser = await playwright[browserName].launch();
+            const serviceWorkersTracker = createServiceWorkersTracker({
+                browserName,
+                workerIndex: workerInfo.workerIndex,
+            });
+
+            const browser = await playwright[browserName].launch({
+                ...launchOptions,
+                args: [...(launchOptions?.args ?? []), ...serviceWorkersTracker.launchArgs],
+                firefoxUserPrefs: {
+                    ...launchOptions.firefoxUserPrefs,
+                    ...serviceWorkersTracker.firefoxUserPrefs,
+                },
+            });
+            debugLifecycleLog(
+                `BROWSER LAUNCH worker=${workerInfo.workerIndex} pid=${process.pid} browser=${browserName}`
+            );
+
+            await serviceWorkersTracker.start();
+
             await use(
                 Object.assign(browser, {
                     fakeTimeFile,
                     isValidFakeTimeLib,
+                    serviceWorkersTracker,
                 })
             );
+
+            debugLifecycleLog(`tracker.stop(10_000) worker=${workerInfo.workerIndex}`);
+
+            await serviceWorkersTracker.stop(10_000);
+
+            debugLifecycleLog(`BROWSER CLOSE  worker=${workerInfo.workerIndex} pid=${process.pid}`);
             await browser.close();
+            debugLifecycleLog(`BROWSER CLOSED worker=${workerInfo.workerIndex} pid=${process.pid}`);
 
             if (fakeTimeFile) {
                 fs.rmSync(fakeTimeFile, { force: true });

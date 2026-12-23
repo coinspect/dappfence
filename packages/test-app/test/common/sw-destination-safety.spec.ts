@@ -130,9 +130,9 @@ test.describe('xslt destination cannot execute JavaScript', () => {
             });
             await page.goto('/withoutDappfence.html');
             await swHelper.waitForServiceWorkerActivation();
-            await page.goto('/xslt-safety-test.xml', { waitUntil: 'domcontentloaded' });
+            await page.goto('/xslt-safety-test.xml');
             const swMsg = swHelper.waitForServiceWorkerMessage('destination: xslt');
-            await page.reload({ waitUntil: 'domcontentloaded' });
+            await page.reload();
             expect((await swMsg).msg.text()).toContain('destination: xslt');
             await assertNotPwned(page);
         });

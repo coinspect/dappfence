@@ -423,7 +423,7 @@ test.describe('child SW stays HTTP-cached until Chromium soft-update past 24h', 
 
     async function getTestHelpers(page: Page, swHelper: SWHelper, testInfo: TestInfo) {
         const initialSetup = async (app: string) => {
-            const env = testInfo.project.name.replace(/^fake-time-/, '');
+            const env = testInfo.project.metadata.env;
             await swHelper.setServerTestParameters({
                 appName: `${app}-${env}`,
                 appVersion: 'latest',
