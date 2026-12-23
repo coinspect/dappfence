@@ -48,8 +48,8 @@ export function initializeServiceWorker() {
     hookService.addEventListener('message', (event, callChildHandlers) => {
         event.waitUntil(messageHandler(event, callChildHandlers));
     });
-    hookService.addEventListener('sync', (event) => {
-        event.waitUntil(syncHandler(event));
+    hookService.addEventListener('sync', (event, callChildHandlers) => {
+        event.waitUntil(syncHandler(event, callChildHandlers));
     });
     hookService.addDefaultEventListeners();
 
