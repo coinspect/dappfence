@@ -25,7 +25,7 @@ import {
     VERIFICATION_STATUS,
 } from '../../core/constants.js';
 import { collectContentRuleActions, resolveManifestKey } from './rules.js';
-import { isFeatureEnabled } from '../../core/utils.js';
+import { isFeatureEnabled, redactUrl } from '../../core/utils.js';
 import { toPathname } from './verification.js';
 import { buildCspHeader } from './csp.js';
 import { createLogger } from '../../core/logger.js';
@@ -135,14 +135,14 @@ export const createVerifier = (
 
     const shouldSkipVerification = (req, response) => {
         const { destination } = req;
-        logger.log(
+        logger.local.log(
             `shouldSkipVerification ${req.url} ${req.method} destination=${destination} response.ok=${response?.ok} response.type=${response?.type} response.status=${response?.status}`
         );
         /**
          * @param {import('../../core/constants.js').SkippedReason} reason
          */
         const skip = (reason) => {
-            logger.log(`⏭️ Skipping: ${reason} ${req.url}`);
+            logger.local.log(`⏭️ Skipping: ${reason} ${req.url}`);
             return { status: VERIFICATION_STATUS.SKIPPED, reason };
         };
 
@@ -157,14 +157,16 @@ export const createVerifier = (
             return skip('NETWORK_ERROR');
         }
         if (response.type === 'opaqueredirect' || isRedirectStatus(response.status)) {
-            logger.log(`Redirect opaque or materialized: status ${response.status} for ${req.url}`);
+            logger.local.log(
+                `Redirect opaque or materialized: status ${response.status} for ${req.url}`
+            );
             return { status: VERIFICATION_STATUS.REDIRECT };
         }
         if (response.type === 'opaque') {
             if (!isExecutableDestination(destination)) {
                 return skip('NON_EXECUTABLE_OPAQUE');
             }
-            logger.log(`↩️  Rewriting opaque executable ${req.url}`);
+            logger.local.log(`↩️  Rewriting opaque executable ${req.url}`);
             return { status: VERIFICATION_STATUS.REWRITE };
         }
         if (!response.ok && !isExecutableDestination(destination)) {
@@ -291,7 +293,7 @@ export const createVerifier = (
         }
 
         if (isAllowed(req, locationHref, latestManifest?.manifest)) {
-            logger.log(`⏭️  Skipping (allow rule): ${req.url}`);
+            logger.local.log(`⏭️  Skipping (allow rule): ${req.url}`);
             return result({ status: VERIFICATION_STATUS.SKIPPED, reason: 'ALLOW_RULE' });
         }
         const wrappedResponse = makeResponseWrapper(response);
@@ -331,17 +333,19 @@ export const createVerifier = (
             isFeatureEnabled('force_cors_scripts');
 
         if (isNoCorsExecutable && isAllowed(request, locationHref, latestManifest?.manifest)) {
-            logger.log(`[DFSW-NO-CORS-ALLOW] Skipping CORS upgrade (allow rule): ${request.url}`);
+            logger.local.log(
+                `[DFSW-NO-CORS-ALLOW] Skipping CORS upgrade (allow rule): ${request.url}`
+            );
             return request;
         }
 
         if (!isNoCorsExecutable) {
             if (!isSameOrigin) {
-                logger.log(`[SW-X-ORIGIN] Cross-origin (no tracking): ${request.url}`);
+                logger.local.log(`[SW-X-ORIGIN] Cross-origin (no tracking): ${request.url}`);
                 return request;
             }
             if (!isFeatureEnabled('mark_request')) {
-                logger.log(`[SW-NO-TRACKING] No tracking: ${request.url}`);
+                logger.local.log(`[SW-NO-TRACKING] No tracking: ${request.url}`);
                 return request;
             }
         }
@@ -366,7 +370,7 @@ export const createVerifier = (
 
         try {
             if (request.mode === 'navigate') {
-                logger.log(
+                logger.local.log(
                     `[DFSW-NAVIGATE] Navigation request (URL tracking only): ${request.url}`
                 );
                 return createRequest({
@@ -377,9 +381,11 @@ export const createVerifier = (
                 });
             }
             if (isNoCorsExecutable) {
-                logger.log(`[DFSW-NO-CORS] Upgrading no-cors executable to cors: ${request.url}`);
+                logger.local.log(
+                    `[DFSW-NO-CORS] Upgrading no-cors executable to cors: ${request.url}`
+                );
             } else {
-                logger.log(`[DFSW-HEADER+URL] Added header to: ${url.href}`);
+                logger.local.log(`[DFSW-HEADER+URL] Added header to: ${url.href}`);
             }
             const markHeader = isFeatureEnabled('mark_request')
                 ? { 'x-dappfence': 'processed' }
@@ -393,7 +399,10 @@ export const createVerifier = (
                 signal: request.signal,
             });
         } catch (error) {
-            logger.warn(`Failed to prepare request: ${request.url}`, error);
+            logger.warn(
+                `Failed to prepare request: ${redactUrl(request.url, locationHref)}`,
+                error
+            );
         }
         return request;
     };

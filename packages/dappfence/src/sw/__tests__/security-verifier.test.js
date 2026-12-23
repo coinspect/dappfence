@@ -13,6 +13,7 @@ import { createVerifier, securityVerifyAgainstManifest } from '../manifest/secur
 import { isRequestAllowed } from '../manifest/rules.js';
 import { VERIFICATION_STATUS } from '../../core/constants.js';
 import { calculateHash } from '../../core/crypto.js';
+import { createLogger } from '../../core/logger.js';
 
 const FILE_HASH = 'sha256-abc123';
 const LOCATION_HREF = 'https://example.com/sw.js';
@@ -94,7 +95,7 @@ function makeFactory({
         fetchAndStoreManifest,
         getManifestHistory,
     };
-    const { verifyResponse } = createVerifier(
+    const { verifyResponse, prepareRequest } = createVerifier(
         {
             swContext: makeSwContext(),
             appStore: makeAppStore(),
@@ -105,7 +106,7 @@ function makeFactory({
     );
     const verify = (req, response, clientId = 'client-1') =>
         verifyResponse(req, response, clientId, latestManifest);
-    return { verify, verifyResponse, fetchAndStoreManifest, getManifestHistory };
+    return { verify, verifyResponse, prepareRequest, fetchAndStoreManifest, getManifestHistory };
 }
 
 // ── leaf: action pipeline semantics ───────────────────────────────────────────
@@ -369,5 +370,45 @@ describe('factory + security leaf — orchestration semantics', () => {
         await verify(makeNav('/'), makeOkResponse());
         expect(getManifestHistory).not.toHaveBeenCalled();
         expect(fetchAndStoreManifest).not.toHaveBeenCalled();
+    });
+});
+
+describe('request URLs stay out of the telemetry log buffer', () => {
+    const logger = createLogger();
+    const SECRET = 'sekret-api-key';
+    const manifestInfo = {
+        appVersion: 'v1',
+        manifest: { files: {}, contentRules: [], pathRules: [], mode: 'protected' },
+    };
+
+    beforeEach(() => {
+        logger.getPendingLogs();
+    });
+
+    it('does not buffer URLs from skipped or cross-origin requests', async () => {
+        const { verify, prepareRequest } = makeFactory({ latestManifest: manifestInfo });
+        // Same-origin fetch() with a token in the query: skipped (no destination).
+        await verify(
+            {
+                method: 'GET',
+                mode: 'cors',
+                destination: '',
+                url: `https://example.com/api?token=${SECRET}`,
+            },
+            makeOkResponse()
+        );
+        // Cross-origin RPC call with the key in the path.
+        prepareRequest(
+            {
+                method: 'POST',
+                mode: 'cors',
+                destination: '',
+                url: `https://rpc.example/v3/${SECRET}`,
+            },
+            manifestInfo
+        );
+
+        const shipped = JSON.stringify(logger.getPendingLogs());
+        expect(shipped).not.toContain(SECRET);
     });
 });

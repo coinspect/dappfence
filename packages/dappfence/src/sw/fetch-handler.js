@@ -10,6 +10,7 @@ import {
     injectResponseHeaders,
 } from './response.js';
 import { createLogger } from '../core/logger.js';
+import { redactUrl } from '../core/utils.js';
 import { API_PREFIX, MODE, VERIFICATION_STATUS } from '../core/constants.js';
 
 const logger = createLogger();
@@ -60,7 +61,7 @@ export function createSecurityFetchHandler({
 
         // Check if any handler called respondWith
         if (!appRespondedWith) {
-            logger.log('No handler responded, fetching directly:', request.url);
+            logger.local.log('No handler responded, fetching directly:', request.url);
             return await swContext.fetch(request);
         }
 
@@ -73,7 +74,7 @@ export function createSecurityFetchHandler({
     }
 
     async function applyIntegrityPolicy(ctx, request, response, clientId) {
-        logger.log('Verifying security-critical asset:', request.url);
+        logger.local.log('Verifying security-critical asset:', request.url);
         const verificationResult = await ctx.verifyResponse(request, response, clientId);
         const mustBlock = await securityProcessor.processSecurityEvent({
             ...verificationResult,
@@ -161,10 +162,14 @@ export function createSecurityFetchHandler({
         try {
             response = await handleAppServiceWorkerFetch(event, callChildHandlers, preparedRequest);
         } catch (error) {
-            logger.warn('Child SW fetch failed, retrying direct:', request.url, error);
+            logger.warn(
+                'Child SW fetch failed, retrying direct:',
+                redactUrl(request.url, locationHref),
+                error
+            );
             response = await swContext.fetch(preparedRequest);
         }
-        logger.log(
+        logger.local.log(
             `%cResponse ${request.url} ${response?.url} status:${response?.status} type:${response?.type ?? 'empty'} ${response?.redirected ? 'redirected' : ''}`,
             'color:cyan'
         );
@@ -175,7 +180,11 @@ export function createSecurityFetchHandler({
         try {
             return await handleRequest(event, callChildHandlers);
         } catch (error) {
-            logger.error('Fatal error processing request:', event.request.url, error);
+            logger.error(
+                'Fatal error processing request:',
+                redactUrl(event.request.url, locationHref),
+                error
+            );
             // Rethrow fetch()-level errors (TypeError = network/CORS, AbortError = aborted)
             // so the browser sees the real failure
             if (

@@ -144,7 +144,8 @@ export function createMessageHandler({
         } else if (event.data && event.data.type === MSG.PAGE_LOADED) {
             await onPageLoadedMessage(event);
         } else {
-            logger.log('Received message:', event.data);
+            // Raw page-supplied data: console only, never shipped to telemetry.
+            logger.local.log('Received message:', event.data);
             callChildHandlers(event);
         }
     };
