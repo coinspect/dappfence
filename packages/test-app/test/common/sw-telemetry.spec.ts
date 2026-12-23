@@ -343,6 +343,7 @@ test.describe('telemetry pipeline', () => {
             // sw/telemetry/log-stream.js
             /^\[[a-z-]+\] POST failed status=/,
             /^\[[a-z-]+\] POST threw:/,
+            /^\[[a-z-]+\] dropped one log entry larger than the keepalive quota$/,
             // sw/storage/telemetry-batches-store.js
             /^telemetryBatchesStore\.createBatch: no unclaimed verdicts$/,
             /^Error reading retry key for stream:/,
@@ -422,11 +423,6 @@ test.describe('telemetry pipeline', () => {
         page,
         swHelper,
     }) => {
-        // Known bug: log-stream.js POSTs the whole backlog in one keepalive
-        // request, which the browser rejects once it exceeds 64 KiB. Remove
-        // this line when the logs payload is chunked to fit the quota.
-        test.fail(true, 'logs backlog over 64 KiB is never sent (keepalive quota)');
-
         // Browsers reject a keepalive fetch whose body exceeds 64 KiB with a
         // TypeError, before anything reaches the network. The logs stream keeps
         // every unsent entry and POSTs them all in one keepalive request, so
@@ -434,7 +430,10 @@ test.describe('telemetry pipeline', () => {
         test.setTimeout(150_000);
         const KEEPALIVE_QUOTA_BYTES = 64 * 1024;
         const MARKER = 'keepalive-quota-probe';
-        const REQUESTS = 200;
+        // Each request buffers ~5 URL-bearing lines; stay under the logger's
+        // 500-entry ring buffer (BUFFER_CAP) so no entry is dropped before the
+        // stream drains it. 60 requests is still several times the quota.
+        const REQUESTS = 60;
         const markerIndex = new RegExp(`${MARKER}-(\\d+)`);
 
         // 1. Fail the logs endpoint so the stream accumulates its backlog.
@@ -445,7 +444,7 @@ test.describe('telemetry pipeline', () => {
 
         // 2. Each same-origin fetch() makes the SW log its full URL through
         //    logger.log (buffered). A ~900-char query makes each entry ~1 KB, so
-        //    the backlog is ~200 KB. NOTE: relies on URLs reaching the logs
+        //    the backlog is ~300 KB. NOTE: relies on URLs reaching the logs
         //    buffer; revisit when URL logging is moved to logger.local.
         await page.evaluate(
             async ({ marker, count }) => {

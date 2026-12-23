@@ -7,6 +7,13 @@ const logger = createLogger();
 
 const MAX_MESSAGE_CHARS = 1024;
 const TRUNC_SUFFIX = '...';
+// Fetch spec: in-flight keepalive request bodies are capped at 64 KiB. A larger
+// body is rejected with a TypeError before it reaches the network.
+const KEEPALIVE_QUOTA_BYTES = 64 * 1024;
+
+const encoder = new TextEncoder();
+/** @param {string} s */
+const byteLength = (s) => encoder.encode(s).length;
 
 /**
  * Flatten `args` into one string for the telemetry wire. Strings pass through;
@@ -66,7 +73,8 @@ function toWireEntry(entry) {
 
 /**
  * Logs telemetry stream — drains the logger's ring buffer, ships to
- * `manifest.telemetryEndpoints.logs`, and commits backoff. Unlike events,
+ * `manifest.telemetryEndpoints.logs` in keepalive-sized chunks, and commits
+ * backoff. Unlike events,
  * logs have no durable per-row store: the buffer lives in `logger` memory
  * (bounded by `BUFFER_CAP`) and in a local `pendingLogs` buffer that holds
  * drained-but-unshipped logs across failed attempts.
@@ -98,16 +106,39 @@ export function createLogStream({ swContext, appStore, manifestService, taskMana
         };
     }
 
-    async function post(logs) {
+    async function renderCurrentEnvelope() {
+        return renderEnvelope({
+            appVersion: currentManifest.appVersion,
+            installationTime: await settingsStore.getInstallationTime(),
+            origin: swContext.getLocationOrigin(),
+            userAgent: swContext.getUserAgent(),
+            sentAt: new Date().toISOString(),
+            logs: [],
+        });
+    }
+
+    /**
+     * How many entries from the head of `pendingLogs` fit in one keepalive
+     * POST, measured in UTF-8 bytes of the serialized envelope.
+     * @param {object} envelope - Envelope with an empty `logs` array.
+     * @returns {number}
+     */
+    function countFitting(envelope) {
+        let used = byteLength(JSON.stringify(envelope));
+        let count = 0;
+        for (const entry of pendingLogs) {
+            const size = byteLength(JSON.stringify(entry)) + (count > 0 ? 1 : 0);
+            if (used + size > KEEPALIVE_QUOTA_BYTES) {
+                break;
+            }
+            used += size;
+            count++;
+        }
+        return count;
+    }
+
+    async function post(envelope) {
         try {
-            const envelope = renderEnvelope({
-                appVersion: currentManifest.appVersion,
-                installationTime: await settingsStore.getInstallationTime(),
-                origin: swContext.getLocationOrigin(),
-                userAgent: swContext.getUserAgent(),
-                sentAt: new Date().toISOString(),
-                logs,
-            });
             const response = await swContext.fetch(currentManifest.telemetryEndpoints?.logs, {
                 method: 'POST',
                 keepalive: true,
@@ -167,13 +198,27 @@ export function createLogStream({ swContext, appStore, manifestService, taskMana
             return 'done';
         }
 
-        const ok = await post(pendingLogs);
+        // Send the backlog in chunks that fit the keepalive quota; the driver
+        // calls again on the next tick while entries remain.
+        const envelope = await renderCurrentEnvelope();
+        const count = countFitting(envelope);
+        if (count === 0) {
+            // Unreachable with MAX_MESSAGE_CHARS, but never let one entry block the queue.
+            pendingLogs = pendingLogs.slice(1);
+            logger.local.warn(`[${name}] dropped one log entry larger than the keepalive quota`);
+            return 'postponed';
+        }
+        envelope.logs = pendingLogs.slice(0, count);
+
+        const ok = await post(envelope);
 
         await commitWhenDone(ok);
 
         if (ok) {
-            pendingLogs = [];
-            warnedOverCap = false;
+            pendingLogs = pendingLogs.slice(count);
+            if (pendingLogs.length === 0) {
+                warnedOverCap = false;
+            }
         }
         return ok ? 'sent' : 'send-failed';
     }
