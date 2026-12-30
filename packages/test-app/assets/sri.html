@@ -1,0 +1,173 @@
+<!doctype html>
+<!--
+    Single-fixture SRI matrix shell.
+
+    This page carries no test behavior of its own. It exposes window.sri.*
+    helpers that tests drive via page.evaluate, plus a probe collector that
+    captures sri-probe messages posted by sw_app.js. Tests control:
+      - victim bytes / hash / URL via dev-server intercepts (inject formula)
+      - whether a SW is registered via sri.ensureSwControlling(url)
+      - which tag type is tested via sri.loadDynamicScript() / fetch() /
+        server-injected static <script> at an in-body marker
+
+    Keep this file thin — no build-time substitution, no per-test logic.
+    New behavior lives in the window.sri API so one helper serves many tests.
+-->
+<html lang="en">
+    <head>
+        <meta charset="UTF-8" />
+        <title>SRI matrix shell</title>
+
+        <script>
+            window.__sriProbes = [];
+            if ('serviceWorker' in navigator) {
+                navigator.serviceWorker.addEventListener('message', (e) => {
+                    if (e.data && e.data.type === 'sri-probe') {
+                        window.__sriProbes.push(e.data);
+                    }
+                });
+            }
+
+            window.sri = {
+                /**
+                 * Register sw_app.js (or any SW) and resolve once it is
+                 * controlling this page. Idempotent — a no-op if a SW is
+                 * already in control.
+                 * @param {string} swUrl
+                 * @returns {Promise<boolean>}
+                 */
+                async ensureSwControlling(swUrl) {
+                    if (!('serviceWorker' in navigator)) {
+                        return false;
+                    }
+                    if (navigator.serviceWorker.controller) {
+                        return true;
+                    }
+                    await navigator.serviceWorker.register(swUrl);
+                    if (navigator.serviceWorker.controller) {
+                        return true;
+                    }
+                    await new Promise((resolve) => {
+                        navigator.serviceWorker.addEventListener(
+                            'controllerchange',
+                            () => resolve(),
+                            { once: true }
+                        );
+                    });
+                    return true;
+                },
+
+                /**
+                 * Insert a <script> tag via createElement + appendChild and
+                 * resolve once it fires load/error. This is the DYNAMIC
+                 * insertion path — crbug.com/850825 does NOT reproduce here.
+                 * Pass type: 'module' for ES modules.
+                 * @param {object} opts
+                 * @param {string} opts.src
+                 * @param {string} [opts.integrity]
+                 * @param {string} [opts.crossOrigin='anonymous']
+                 * @param {string} [opts.type]
+                 * @returns {Promise<{status: 'loaded'|'error'}>}
+                 */
+                insertScriptTag({ src, integrity, crossOrigin = 'anonymous', type }) {
+                    return new Promise((resolve) => {
+                        const s = document.createElement('script');
+                        s.src = src;
+                        if (type) {
+                            s.type = type;
+                        }
+                        if (integrity) {
+                            s.integrity = integrity;
+                        }
+                        if (crossOrigin) {
+                            s.crossOrigin = crossOrigin;
+                        }
+                        s.onload = () => resolve({ status: 'loaded' });
+                        s.onerror = () => resolve({ status: 'error' });
+                        document.head.appendChild(s);
+                    });
+                },
+
+                /**
+                 * Insert <link rel="preload" as="script" integrity>. Resolves
+                 * on the link's own load/error. The consumer script (if any)
+                 * is a separate test-side call to insertScriptTag.
+                 * @param {object} opts
+                 * @param {string} opts.src
+                 * @param {string} opts.integrity
+                 * @param {string} [opts.crossOrigin='anonymous']
+                 * @returns {Promise<{status: 'loaded'|'error'}>}
+                 */
+                insertPreloadLink({ src, integrity, crossOrigin = 'anonymous' }) {
+                    return new Promise((resolve) => {
+                        const link = document.createElement('link');
+                        link.rel = 'preload';
+                        link.as = 'script';
+                        link.href = src;
+                        link.integrity = integrity;
+                        link.crossOrigin = crossOrigin;
+                        link.onload = () => resolve({ status: 'loaded' });
+                        link.onerror = () => resolve({ status: 'error' });
+                        document.head.appendChild(link);
+                    });
+                },
+
+                /**
+                 * fetch(url, {integrity}). Resolves with resolved+bodyLength
+                 * on success or rejected+errorName on throw.
+                 * @param {object} opts
+                 * @param {string} opts.url
+                 * @param {string} [opts.integrity]
+                 * @returns {Promise<{status: string, bodyLength?: number, errorName?: string}>}
+                 */
+                async fetchWithIntegrity({ url, integrity }) {
+                    try {
+                        const r = await fetch(url, integrity ? { integrity } : {});
+                        const t = await r.text();
+                        return { status: 'resolved', bodyLength: t.length };
+                    } catch (e) {
+                        return { status: 'rejected', errorName: e.name };
+                    }
+                },
+
+                /**
+                 * Wait for a static <script> tag (injected into the shell by
+                 * the dev-server) to fire onload or onerror. Inline handlers
+                 * on the injected tag must write to window.__sriStaticResult.
+                 * @param {number} [timeoutMs=10000]
+                 * @returns {Promise<'loaded'|'error'>}
+                 */
+                async waitForStaticResult(timeoutMs = 10000) {
+                    const start = Date.now();
+                    while (Date.now() - start < timeoutMs) {
+                        if (window.__sriStaticResult) {
+                            return window.__sriStaticResult;
+                        }
+                        await new Promise((r) => setTimeout(r, 50));
+                    }
+                    throw new Error('static script never fired');
+                },
+
+                /**
+                 * Return probes captured since page load, optionally filtered
+                 * by mode. Mode defaults to any.
+                 * @param {string} [mode]
+                 * @returns {object[]}
+                 */
+                getProbes(mode) {
+                    return window.__sriProbes.filter((p) => !mode || p.mode === mode);
+                },
+
+                /** Number of times the victim bump-script has executed. */
+                victimLoads() {
+                    return window.__sriVictimLoads || 0;
+                },
+            };
+        </script>
+    </head>
+    <body>
+        <h1>SRI matrix shell</h1>
+        <p>Thin fixture. Tests drive via <code>window.sri.*</code>.</p>
+        <!-- SRI_INJECT -->
+    </body>
+</html>
