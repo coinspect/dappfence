@@ -61,6 +61,9 @@ Grouped by where the difference tends to bite. Pointers to specs / bug trackers 
     -   To get DappFence's warning flow on a tampered fixture across engines: drop the `integrity=`
         attribute (what we did for jquery in `template/simple-app.html`) **or** strip integrity in
         the SW's passthrough via `new Request(req, { integrity: '' })`.
+    -   Pinned empirically by `packages/test-app/test/common/sri.spec.ts`. See `sri.md` for the
+        DappFence policy conclusions that follow from this quirk and from SRI's client-declared
+        contract more broadly.
 
 -   **SW-side locale source.** Firefox's Service Worker reads `navigator.language` from the
     `intl.accept_languages` pref. The `LANG` / `LANGUAGE` env vars that Chromium honors on Linux
