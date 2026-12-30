@@ -12,7 +12,7 @@
  * Any other result (MATCH, SKIPPED, REWRITE, DENIED_BY_RULE, CSP_PROTECTED)
  * stops escalation immediately — see manifestDecidedAbout().
  *
- * Pinned clients escalate on sub-resource failure so a legitimate deploy that
+ * Pinned clients escalate on sub-resource failure so a legitimate deployment that
  * changes a sub-resource (and whose fresh signed manifest covers it) is not
  * misreported as a violation. The pin updates to the manifest that decides.
  */
@@ -24,7 +24,7 @@ import {
     isExecutableDestination,
     VERIFICATION_STATUS,
 } from '../../core/constants.js';
-import { collectContentRuleActions, resolveManifestKey } from './rules.js';
+import { collectContentRuleActions, isRequestAllowed, resolveManifestKey } from './rules.js';
 import { isFeatureEnabled } from '../../core/utils.js';
 import { toPathname } from './verification.js';
 import { buildCspHeader } from './csp.js';
@@ -96,15 +96,8 @@ const ACTION_HANDLERS = {
  * @param {object} deps.swContext
  * @param {object} deps.config
  * @param {object} manifestLoader
- * @param {object} strategy
- * @param {Function} strategy.verifyAgainstManifest - (req, response, manifestInfo, locationHref) → result
- * @param {Function} strategy.isAllowed - (req, locationHref, manifest) → boolean
  */
-export const createVerifier = (
-    { swContext, config },
-    manifestLoader,
-    { verifyAgainstManifest, isAllowed }
-) => {
+export const createVerifier = ({ swContext, config }, manifestLoader) => {
     const { storeManifestFromResponse, fetchAndStoreManifest, getManifestHistory } = manifestLoader;
     const locationHref = swContext.getLocationHref();
     const locationOrigin = new URL(locationHref).origin;
@@ -188,7 +181,12 @@ export const createVerifier = (
                 return null;
             }
             triedVersions.add(manifestInfo.appVersion);
-            const result = await verifyAgainstManifest(req, response, manifestInfo, locationHref);
+            const result = await securityVerifyAgainstManifest(
+                req,
+                response,
+                manifestInfo,
+                locationHref
+            );
             if (result.status === VERIFICATION_STATUS.MATCH) {
                 const icon = result.fileKey.startsWith('/') ? '📄' : '🌐';
                 logger.log(`✅ ${icon} ${result.status.description}: ${result.fileKey}`);
@@ -290,7 +288,7 @@ export const createVerifier = (
             return await storeManifestFromResponse(response.clone());
         }
 
-        if (isAllowed(req, locationHref, latestManifest?.manifest)) {
+        if (isRequestAllowed(req, locationHref, latestManifest?.manifest)) {
             logger.log(`⏭️  Skipping (allow rule): ${req.url}`);
             return result({ status: VERIFICATION_STATUS.SKIPPED, reason: 'ALLOW_RULE' });
         }
@@ -330,7 +328,10 @@ export const createVerifier = (
             isExecutableDestination(request.destination) &&
             isFeatureEnabled('force_cors_scripts');
 
-        if (isNoCorsExecutable && isAllowed(request, locationHref, latestManifest?.manifest)) {
+        if (
+            isNoCorsExecutable &&
+            isRequestAllowed(request, locationHref, latestManifest?.manifest)
+        ) {
             logger.log(`[DFSW-NO-CORS-ALLOW] Skipping CORS upgrade (allow rule): ${request.url}`);
             return request;
         }
@@ -399,38 +400,6 @@ export const createVerifier = (
     };
 
     return { verifyResponse, prepareRequest };
-};
-
-export const basicVerifyAgainstManifest = async (req, response, manifestInfo, locationHref) => {
-    const hash = await response.calculateBodyHash();
-    if (hash.status) {
-        return { status: hash.status, fileKey: toPathname(req.url, locationHref) };
-    }
-    const actualHash = hash.value;
-    const { manifest, appVersion } = manifestInfo;
-    const fileKey = resolveManifestKey(req, locationHref, manifest, response);
-    const expectedHashes = manifest.files[fileKey] ?? [];
-    logger.log(
-        `Using manifest ${appVersion} for ${fileKey} hash ${actualHash} expected: ${expectedHashes.join(', ')}`
-    );
-    if (expectedHashes.length === 0) {
-        return {
-            status: VERIFICATION_STATUS.FILE_UNTRUSTED,
-            reason: 'NOT_IN_MANIFEST',
-            fileKey,
-            actualHash,
-        };
-    }
-    if (expectedHashes.includes(actualHash)) {
-        return { status: VERIFICATION_STATUS.MATCH, fileKey, expectedHashes, actualHash };
-    }
-    return {
-        status: VERIFICATION_STATUS.FILE_UNTRUSTED,
-        reason: 'HASH_MISMATCH',
-        fileKey,
-        expectedHashes,
-        actualHash,
-    };
 };
 
 /**

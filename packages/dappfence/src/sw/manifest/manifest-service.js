@@ -6,13 +6,8 @@
 import { MODE } from '../../core/constants.js';
 import { isFeatureEnabled } from '../../core/utils.js';
 import { createManifestLoader } from './manifest-loader.js';
-import {
-    basicVerifyAgainstManifest,
-    createVerifier,
-    securityVerifyAgainstManifest,
-} from './security-verifier.js';
+import { createVerifier } from './security-verifier.js';
 import { createLogger } from '../../core/logger.js';
-import { isRequestAllowed } from './rules.js';
 
 /** @typedef {import('../../core/constants.js').Mode} Mode */
 
@@ -36,10 +31,7 @@ export const createManifestService = (deps) => {
     const manifestLoader = createManifestLoader(deps);
     const { settingsStore } = deps.appStore;
     const { config } = deps;
-    const strategy = isFeatureEnabled('enforce_content_rules')
-        ? { verifyAgainstManifest: securityVerifyAgainstManifest, isAllowed: isRequestAllowed }
-        : { verifyAgainstManifest: basicVerifyAgainstManifest, isAllowed: () => false };
-    const verifier = createVerifier(deps, manifestLoader, strategy);
+    const verifier = createVerifier(deps, manifestLoader);
 
     const resolveTelemetryEndpoints = async (manifest) => {
         const t = manifest?.telemetry ?? {};
