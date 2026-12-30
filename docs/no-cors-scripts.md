@@ -53,7 +53,7 @@ CORS negotiation.
 
 ## Disabling the upgrade (force_cors_scripts: false)
 
-Setting `force_cors_scripts: false` in `feature_flag.json` disables the CORS upgrade. No-cors script
+Setting `force_cors_scripts: false` in `feature_flags.js` disables the CORS upgrade. No-cors script
 requests are passed through unchanged, the server responds without CORS headers, and the SW receives
 an opaque response.
 

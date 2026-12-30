@@ -135,7 +135,7 @@ dappfence/
 │   │   │   │   └── __tests__/    # Unit tests
 │   │   │   └── templates/        # Security warning HTML/CSS
 │   │   ├── vite.config.js        # Build configuration
-│   │   └── feature_flag.json     # Feature toggles per environment
+│   │   └── feature_flags.js      # Feature toggles per environment
 │   ├── manifest-tools/           # Hashing, signing, manifest CLI + library
 │   ├── astro/                    # @dappfence/astro integration
 │   ├── next/                     # @dappfence/next integration

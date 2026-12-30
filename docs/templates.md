@@ -439,7 +439,7 @@ everything else behaves as in `npm run dev:templates`.
 | `src/templates/preview/`   | Preview-only templates: logo sheets, base dialog, elements, palette    |
 
 `preview/` is not published (the package's `files` lists only `dist`), and nothing in it reaches a
-build. `vite.config.js` defines `__FEATURES__` from `feature_flag.json` for `vite serve` only,
+build. `vite.config.js` defines `__FEATURES__` from `feature_flags.js` for `vite serve` only,
 because builds fill it in at the end of the build, which a dev server never reaches.
 
 ### Add a scenario

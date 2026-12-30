@@ -1,21 +1,22 @@
 import { defineConfig } from 'vite';
 import { resolve, dirname } from 'path';
 import { fileURLToPath } from 'url';
-import { readFileSync } from 'fs';
 import htmlIncludes from './build/html-includes.js';
+import { featureFlags } from './feature_flags.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
-// Feature flags for a build mode. e2e tests hit a plain-HTTP dev server; the `test` block
-// overlays flags that would break under HTTP (e.g. upgrade-insecure-requests).
-function readFeatureFlags(mode) {
-    const flags = JSON.parse(readFileSync(resolve(__dirname, 'feature_flag.json'), 'utf-8'));
-    const modeFlags = { ...flags[mode] };
-    if (process.env.TEST === '1') {
-        Object.assign(modeFlags, flags.test);
+const featureFlagsFor = (mode) => {
+    const key = mode + (process.env.TEST === '1' ? 'Test' : '');
+    const resolved = featureFlags[key];
+    if (!resolved) {
+        throw new Error(
+            `feature_flags.js: no entry for "${key}" ` +
+                `(have: ${Object.keys(featureFlags).join(', ')})`
+        );
     }
-    return modeFlags;
-}
+    return JSON.stringify(resolved);
+};
 
 // `vite serve` runs only the template preview app (preview/, see docs/templates.md).
 // Vitest also reports command 'serve', so it is excluded explicitly.
@@ -115,7 +116,7 @@ export default defineConfig(({ mode, command }) => ({
         __DEV__: mode !== 'production',
         // Builds substitute __FEATURES__ in renderChunk below; the preview has no chunks.
         ...(isTemplatePreview(command) && {
-            __FEATURES__: JSON.stringify(readFeatureFlags(mode)),
+            __FEATURES__: featureFlagsFor(mode),
         }),
     },
 
@@ -161,16 +162,13 @@ export default defineConfig(({ mode, command }) => ({
             },
         },
         {
-            name: 'watch-feature-flags',
-            buildStart() {
-                this.addWatchFile(resolve(__dirname, 'feature_flag.json'));
-            },
+            name: 'substitute-feature-flags',
             renderChunk(code) {
                 if (!code.includes('__FEATURES__')) {
                     return null;
                 }
                 return {
-                    code: code.replace(/__FEATURES__/g, JSON.stringify(readFeatureFlags(mode))),
+                    code: code.replace(/__FEATURES__/g, featureFlagsFor(mode)),
                     map: null,
                 };
             },
