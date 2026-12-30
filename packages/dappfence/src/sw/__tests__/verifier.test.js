@@ -1,20 +1,11 @@
 /**
- * Factory-level tests for createVerifier — shared orchestration between both
- * strategies (pinned-skip + 4-step escalation + stale client pruning +
- * manifest-URL self-verification + gate checks).
- *
- * Each test runs twice: once with the basic strategy and once with the security
- * strategy. Strategy-specific behavior (allow-rule pre-check, DENIED_BY_RULE
- * escalation, CSP header layering) lives in security-verifier.test.js; leaf
- * contracts live in basic-verifier.test.js and security-verifier.test.js.
+ * Factory-level tests for createVerifier — orchestration (pinned-skip + 4-step
+ * escalation + stale client pruning + manifest-URL self-verification + gate
+ * checks). Leaf contracts and allow-rule / DENIED_BY_RULE / CSP flows live in
+ * security-verifier.test.js.
  */
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import {
-    createVerifier,
-    basicVerifyAgainstManifest,
-    securityVerifyAgainstManifest,
-} from '../manifest/security-verifier.js';
-import { isRequestAllowed } from '../manifest/rules.js';
+import { createVerifier } from '../manifest/security-verifier.js';
 import { VERIFICATION_STATUS } from '../../core/constants.js';
 
 const FILE_HASH = 'sha256-abc123';
@@ -84,21 +75,7 @@ function makeOkResponse() {
     return r;
 }
 
-const STRATEGIES = [
-    {
-        name: 'basic',
-        strategy: { verifyAgainstManifest: basicVerifyAgainstManifest, isAllowed: () => false },
-    },
-    {
-        name: 'security',
-        strategy: {
-            verifyAgainstManifest: securityVerifyAgainstManifest,
-            isAllowed: isRequestAllowed,
-        },
-    },
-];
-
-describe.each(STRATEGIES)('createVerifier — $name strategy', ({ strategy }) => {
+describe('createVerifier', () => {
     function makeFactoryVerifier({
         latestManifest = INFO_V1,
         historicManifests = [],
@@ -121,11 +98,7 @@ describe.each(STRATEGIES)('createVerifier — $name strategy', ({ strategy }) =>
             getManifestHistory,
         };
 
-        const { verifyResponse } = createVerifier(
-            { swContext, appStore, config },
-            manifestLoader,
-            strategy
-        );
+        const { verifyResponse } = createVerifier({ swContext, appStore, config }, manifestLoader);
 
         const verify = (req, response, clientId = 'client-1') =>
             verifyResponse(req, response, clientId, latestManifest);
@@ -287,8 +260,7 @@ describe.each(STRATEGIES)('createVerifier — $name strategy', ({ strategy }) =>
                     storeManifestFromResponse,
                     fetchAndStoreManifest: vi.fn(),
                     getManifestHistory: vi.fn(() => Promise.resolve([])),
-                },
-                strategy
+                }
             );
 
             await verifyResponse(
@@ -463,8 +435,7 @@ describe.each(STRATEGIES)('createVerifier — $name strategy', ({ strategy }) =>
                     appStore: makeAppStore(),
                     config: { manifestUrl: 'https://example.com/integrity-manifest.json' },
                 },
-                { fetchAndStoreManifest, getManifestHistory: vi.fn(() => Promise.resolve([])) },
-                strategy
+                { fetchAndStoreManifest, getManifestHistory: vi.fn(() => Promise.resolve([])) }
             );
             const result = await verify(makeNav('/'), makeOkResponse(), 'client-1', {
                 appVersion: 'v-stale',
@@ -530,8 +501,7 @@ describe.each(STRATEGIES)('createVerifier — $name strategy', ({ strategy }) =>
                     appStore: makeAppStore(),
                     config: { manifestUrl: 'https://example.com/integrity-manifest.json' },
                 },
-                { fetchAndStoreManifest, getManifestHistory: vi.fn(() => Promise.resolve([])) },
-                strategy
+                { fetchAndStoreManifest, getManifestHistory: vi.fn(() => Promise.resolve([])) }
             );
 
             await verifyResponse(makeNav('/'), makeOkResponse(), 'client-1', INFO_V1);

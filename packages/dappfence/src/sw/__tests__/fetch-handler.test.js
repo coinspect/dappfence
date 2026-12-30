@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createVerifier, basicVerifyAgainstManifest } from '../manifest/security-verifier.js';
+import { createVerifier } from '../manifest/security-verifier.js';
 import { isFeatureEnabled } from '../../core/utils.js';
 
 vi.mock('../../templates/pages/security-warning.html?template', () => ({
@@ -28,10 +28,7 @@ function makePrepareRequest() {
         fetchAndStoreManifest: vi.fn(),
         getManifestHistory: vi.fn(() => Promise.resolve([])),
     };
-    const { prepareRequest } = createVerifier({ swContext, appStore, config }, manifestLoader, {
-        verifyAgainstManifest: basicVerifyAgainstManifest,
-        isAllowed: () => false,
-    });
+    const { prepareRequest } = createVerifier({ swContext, appStore, config }, manifestLoader);
     // Wrap to match old (request, _origin) call signature; manifest not needed for these tests.
     return (request) => prepareRequest(request, null);
 }

@@ -10,7 +10,6 @@
  */
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { createVerifier, securityVerifyAgainstManifest } from '../manifest/security-verifier.js';
-import { isRequestAllowed } from '../manifest/rules.js';
 import { VERIFICATION_STATUS } from '../../core/constants.js';
 import { calculateHash } from '../../core/crypto.js';
 
@@ -75,11 +74,6 @@ function makeAppStore() {
     };
 }
 
-const SECURITY_STRATEGY = {
-    verifyAgainstManifest: securityVerifyAgainstManifest,
-    isAllowed: isRequestAllowed,
-};
-
 function makeFactory({
     latestManifest,
     historicManifests = [],
@@ -100,8 +94,7 @@ function makeFactory({
             appStore: makeAppStore(),
             config: { manifestUrl: 'https://example.com/integrity-manifest.json' },
         },
-        manifestLoader,
-        SECURITY_STRATEGY
+        manifestLoader
     );
     const verify = (req, response, clientId = 'client-1') =>
         verifyResponse(req, response, clientId, latestManifest);
